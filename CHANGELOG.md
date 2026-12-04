@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.4.262
+
 ### Security
 - Bump `com.taoensso/nippy` to 3.10.0 and `com.taoensso/carmine` to 3.8.0,
   which fix [GHSA-3j76-gphv-mwch](https://github.com/taoensso/nippy/security/advisories/GHSA-3j76-gphv-mwch)

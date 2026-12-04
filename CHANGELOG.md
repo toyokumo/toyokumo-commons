@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+### Security
+- Bump `com.taoensso/nippy` to 3.10.0 and `com.taoensso/carmine` to 3.8.0,
+  which fix [GHSA-3j76-gphv-mwch](https://github.com/taoensso/nippy/security/advisories/GHSA-3j76-gphv-mwch)
+  and [GHSA-r257-vm5v-7wqc](https://github.com/taoensso/nippy/security/advisories/GHSA-r257-vm5v-7wqc):
+  thawing bytes that an untrusted party can supply or modify could run
+  arbitrary code. `toyokumo.commons.valkey.glide` (both codecs, and the Ring
+  session store on top of them) and `toyokumo.commons.redis.carmine` thaw
+  values read from Valkey/Redis with nippy. If your project pins
+  `com.taoensso/nippy` or `com.taoensso/carmine` itself, bump the pin as well.
+
+### Changed
+- **Possibly breaking**: with nippy 3.10.0, a stored exception (or other Java
+  `Serializable` object) that contains a class outside nippy's thaw allowlist
+  is no longer thawed. Reading such a value returns a
+  `{:nippy/unthawable {...}}` quarantine map in place of the object, e.g. an
+  `ex-info` whose cause is a library exception or whose ex-data holds a
+  `java.io.File`. Ordinary Clojure data, and exceptions made only of
+  `java.*` / `clojure.lang.*` exceptions and ordinary data, are read as
+  before. See the
+  [nippy 3.10.0 release notes](https://github.com/taoensso/nippy/releases/tag/v3.10.0)
+  for how to allow additional classes.
+- **Possibly breaking**: carmine 3.6.0 (included in the bump from 3.5.0 to
+  3.8.0) makes connection setup fail on AUTH/SELECT errors that were silently
+  ignored before, and changes Pub/Sub listener and message queue worker
+  behaviour. See the
+  [carmine changelog](https://github.com/taoensso/carmine/blob/v3.8.0/CHANGELOG.md).
+- Bump dependencies: `org.clojure/clojure` 1.12.8,
+  `com.cognitect/transit-clj` 1.2.372, `commons-codec/commons-codec` 1.23.0,
+  `ring/ring-core` 1.15.6, `info.sunng/ring-jetty9-adapter` 0.40.7,
+  `com.github.seancorfield/next.jdbc` 1.4.72, `metosin/jsonista` 1.0.2,
+  `io.valkey/valkey-glide` 2.6.0, `org.clojure/tools.logging` 1.3.2.
+
 ## 0.4.258
 
 ### Added

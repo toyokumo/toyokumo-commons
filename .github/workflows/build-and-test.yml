@@ -5,10 +5,10 @@ on:
     tags-ignore:
       - '*'
     branches:
-      - '*'
+      - '**'
 
 jobs:
-  buid-and-test:
+  build-and-test:
     runs-on: ubuntu-latest
     services:
       postgres:

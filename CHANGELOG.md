@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+- Bump dependencies: `com.taoensso/carmine` 3.8.1, `com.taoensso/nippy`
+  3.10.1, `hikari-cp/hikari-cp` 4.1.1, `info.sunng/ring-jetty9-adapter`
+  0.40.8 (Jetty 12.1.16), `io.valkey/valkey-glide` 2.7.0.
+- carmine 3.8.1 fixes two security issues in carmine's own Ring session store
+  (`taoensso.carmine.ring/carmine-store`). This library does not use it, but
+  if your project does, this bump brings in the fix.
+
 ## 0.5.300
 
 ### Fixed

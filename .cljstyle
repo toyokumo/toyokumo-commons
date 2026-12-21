@@ -1,4 +1,5 @@
-{:rules {:indentation {:list-indent 1
+{:files {:ignore #{".clj-kondo"}}
+ :rules {:indentation {:list-indent 1
                        :indents {defrecord [[:inner 0] [:inner 1]]
                                  #"^(.*/)?with-" [[:inner 0]]}}
          :comments {:enabled? false}

@@ -105,7 +105,10 @@
     `(jdbc/transact ~transactable (^{:once true} fn* [~con] ~@body) ~(or opts {}))))
 
 (defn transact-once [tx f opts]
-  (if (instance? java.sql.Connection tx)
+  ;; A connection in a transaction has auto-commit turned off.
+  ;; A connection which is still in auto-commit mode is not in a transaction, so one is started.
+  (if (and (instance? java.sql.Connection tx)
+           (not (.getAutoCommit ^java.sql.Connection tx)))
     (f tx)
     (jdbc/transact tx f opts)))
 
@@ -115,7 +118,11 @@
   Like clojure.java.jdbc/with-db-transaction when two or more with-db-transaction
   are nested, we want to rollback to top-level with-db-transaction.
   We know we should use {:auto-commit false} and save points but it enables us to
-  migrate to next.jdbc easily"
+  migrate to next.jdbc easily
+
+  A java.sql.Connection whose auto-commit is turned off is regarded as being in a transaction:
+  the body joins it and `opts` are ignored.
+  Otherwise a new transaction is started."
   [[sym transactable opts] & body]
   (let [con (vary-meta sym assoc :tag 'java.sql.Connection)]
     `(transact-once ~transactable (^{:once true} fn* [~con] ~@body) ~(or opts {}))))

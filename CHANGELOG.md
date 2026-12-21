@@ -47,6 +47,12 @@
   `toyokumo.commons.ring.middleware.health/wrap-health-check` passed the
   exception to `clojure.tools.logging` as a part of the message. It is now
   passed as the throwable, so the logging backend gets the exception itself.
+- `toyokumo.commons.db/with-db-transaction` did not start a transaction when
+  it was given a `java.sql.Connection` which was not in a transaction: every
+  statement was committed on its own, an exception did not roll anything
+  back, and the options were ignored. It now starts a transaction on a
+  connection which is in auto-commit mode. A connection whose auto-commit is
+  turned off is still regarded as being in a transaction, as before.
 
 ## 0.4.262
 

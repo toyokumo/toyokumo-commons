@@ -3,6 +3,7 @@
    [camel-snake-kebab.core :as csk]
    [clojure.test :refer [deftest use-fixtures testing is]]
    [helper :as h]
+   [next.jdbc :as jdbc]
    [toyokumo.commons.db :as db])
   (:import
    (java.sql
@@ -407,3 +408,53 @@
       (is (= 0
              (:cnt (db/fetch-one @h/hc ["select count(id) as cnt from toyokumo_commons"])))
           "There isn't any reocrds because of rollback."))))
+
+(deftest with-db-transaction-plain-connection-test
+  (let [uid1 (UUID/randomUUID)
+        insert (fn [db]
+                 (db/execute db ["insert into toyokumo_commons (uid, product) values (?, ?)"
+                                 uid1 "foo"]))
+        cnt (fn [db]
+              (:cnt (db/fetch-one db ["select count(id) as cnt from toyokumo_commons"])))]
+    (testing "A connection which is not in a transaction starts one"
+      (testing "Thrown a exception"
+        (with-open [con (jdbc/get-connection @h/hc)]
+          (try
+            (db/with-db-transaction [db con]
+              (insert db)
+              (is (= 1 (cnt db)))
+              (throw (SQLException. "test")))
+            (catch SQLException _))
+          (is (true? (.getAutoCommit con))
+              "The connection is in auto-commit mode again"))
+        (is (= 0 (cnt @h/hc))
+            "There isn't any records for a exception occur"))
+
+      (testing "options map"
+        (with-open [con (jdbc/get-connection @h/hc)]
+          (db/with-db-transaction [db con {:rollback-only true}]
+            (insert db)
+            (is (= 1 (cnt db)))))
+        (is (= 0 (cnt @h/hc))
+            "There isn't any records because of rollback."))
+
+      (testing "Nested transaction"
+        (with-open [con (jdbc/get-connection @h/hc)]
+          (try
+            (db/with-db-transaction [db con]
+              (db/with-db-transaction [db db]
+                (insert db))
+              (is (= 1 (cnt db)))
+              (throw (SQLException. "test")))
+            (catch SQLException _)))
+        (is (= 0 (cnt @h/hc))
+            "There isn't any records for a exception occur"))
+
+      (testing "Commit"
+        (with-open [con (jdbc/get-connection @h/hc)]
+          (db/with-db-transaction [db con]
+            (insert db)
+            (is (false? (.getAutoCommit db))))
+          (is (true? (.getAutoCommit con))
+              "The connection is in auto-commit mode again"))
+        (is (= 1 (cnt @h/hc)))))))

@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.test :refer [deftest use-fixtures testing is]]
    [helper :as h]
+   [next.jdbc :as jdbc]
    [toyokumo.commons.csv :as tc.csv]
    [toyokumo.commons.db :as db]
    [toyokumo.commons.db.postgresql :as sut])
@@ -116,5 +117,26 @@
                     (db/fetch @h/hc ["select * from toyokumo_commons"]))))
         (is (= (count values)
                (db/execute-batch @h/hc ["delete from toyokumo_commons"]))))
+      (testing "Connection of HikariCP"
+        (with-open [conn (jdbc/get-connection @h/hc)]
+          (is (= (count values)
+                 (sut/copy-in conn table columns csv))))
+        (is (= (count values)
+               (db/execute-batch @h/hc ["delete from toyokumo_commons"]))))
+      (testing "datasource and Connection which are not of HikariCP"
+        (let [ds (jdbc/get-datasource {:dbtype "postgresql"
+                                       :host "localhost"
+                                       :port (:port-number h/test-db-opts)
+                                       :dbname (:database-name h/test-db-opts)
+                                       :user (:username h/test-db-opts)
+                                       :password (:password h/test-db-opts)})]
+          (is (= (count values)
+                 (sut/copy-in ds table columns csv)))
+          (with-open [conn (jdbc/get-connection ds)]
+            (is (= (count values)
+                   (sut/copy-in conn table columns csv))))
+          (is (= (concat values values)
+                 (map #(dissoc % :id)
+                      (db/fetch @h/hc ["select * from toyokumo_commons order by id"]))))))
       (finally
         (.delete csv-file)))))

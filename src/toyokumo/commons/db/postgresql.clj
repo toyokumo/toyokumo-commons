@@ -7,8 +7,6 @@
    [schema.core :as s]
    [toyokumo.commons.csv :as tc.csv])
   (:import
-   (com.zaxxer.hikari.pool
-    HikariProxyConnection)
    (java.io
     InputStream
     Reader
@@ -33,7 +31,7 @@
   (comp csk/->snake_case str/lower-case name))
 
 (defn- copy-in*
-  [^HikariProxyConnection conn
+  [^Connection conn
    ^String sql
    ^Reader reader]
   (let [cm (CopyManager. (.unwrap conn BaseConnection))]

@@ -201,6 +201,27 @@
             (finally
               (component/stop sg)))))))
 
+  (testing "a connection older than connection-ttl is not reused even if it is not idle"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :connection-ttl 1
+                                                      :idle-timeout 30}))]
+          (try
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 1 (count (set @remote-ports)))
+                "reused before the TTL")
+            ;; Keep the connection busy so that it never gets idle for long
+            (dotimes [_ 5]
+              (Thread/sleep 300)
+              (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}})))))
+            (is (< 1 (count (set @remote-ports)))
+                "replaced after the TTL")
+            (finally
+              (component/stop sg)))))))
+
   (testing "a request which takes longer than socket-timeout fails, and the pool keeps working"
     (with-stub-server
       (fn [url _]

@@ -10,7 +10,7 @@ A Clojure utility library shared across Toyokumo products, published to Clojars 
 
 ```sh
 make docker-up   # start PostgreSQL + Valkey (required for db/redis/valkey tests)
-make test        # run all tests (clojure -M:dev:test, kaocha)
+make test        # run all tests (clojure -M:dev:optional:test, kaocha)
 make lint        # cljstyle check + clj-kondo (src/ only)
 make install     # install to local maven repo
 make outdated    # antq dependency upgrade check
@@ -19,8 +19,8 @@ make outdated    # antq dependency upgrade check
 Run a single test namespace or var with kaocha's `--focus`:
 
 ```sh
-clojure -M:dev:test --focus toyokumo.commons.csv-test
-clojure -M:dev:test --focus toyokumo.commons.url-test/some-test
+clojure -M:dev:optional:test --focus toyokumo.commons.csv-test
+clojure -M:dev:optional:test --focus toyokumo.commons.url-test/some-test
 ```
 
 Kaocha is configured with `:fail-fast? true` (tests.edn), so a run stops at the first failure.
@@ -44,7 +44,7 @@ Key patterns:
 - **Stuart Sierra component lifecycle**: stateful things (`db.hikari-cp/HikariCP`, `server.jetty9/Jetty9Server`, `valkey.glide/Glide`, `redis.carmine/Carmine`, etc.) are defrecords implementing `com.stuartsierra.component/Lifecycle` with idempotent start/stop.
 - **Health checks**: `toyokumo.commons.health` defines a `HealthCheck` protocol implemented by components; `ring.middleware.health` exposes it as an HTTP endpoint.
 - **Valkey client** (`valkey.glide`): wraps the Valkey GLIDE Java SDK. Values go through a codec attached to the client (`valkey.glide.codec/default`, or `carmine-compat` for wire compatibility when migrating from carmine — see `doc/valkey-glide.md`). Commands not provided by the library are meant to be defined in product code from the public low-level building blocks (`->base-client`, `str->gs`, `fut-get`, `encode`/`decode`); don't grow the command set without need. `redis.carmine` is the legacy client, kept until products finish migrating.
-- **Experimental namespaces**: `src/toyokumo/commons/experimental/` (lacinia GraphQL, superlifter, firebase) depend on libraries that are only in the `:dev` alias, not in the library's hard dependencies — consumers add those deps themselves. Keep new optional-dependency code under `experimental/` and its deps in `:dev`.
+- **Experimental namespaces**: `src/toyokumo/commons/experimental/` (lacinia GraphQL, superlifter, firebase) depend on libraries that are only in the `:optional` alias, not in the library's hard dependencies — consumers add those deps themselves (the PostgreSQL driver for `db.postgresql` is there too). build.edn builds the pom with `:optional`, so these deps are written as `<optional>true</optional>`: consumers don't get them transitively, and cljdoc loads them to analyze the namespaces (without them its API analysis fails). Keep new optional-dependency code under `experimental/` and its deps in `:optional`, marked `:optional true`.
 - **Schema validation**: prismatic/schema is used for fn schemas; tests enable validation via `helper/enable-validation-fixture`.
 
 ## Releasing

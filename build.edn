@@ -7,4 +7,5 @@
               :match "Unreleased"
               :action :append-after
               :text "\n## {{version}}"}]
+ :aliases [:optional]
  :github-actions? true}

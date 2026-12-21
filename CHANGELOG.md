@@ -43,6 +43,10 @@
 - `toyokumo.commons.db.postgresql/copy-in`: it threw `ClassCastException`
   unless the connection came from HikariCP. It now works with any datasource
   or `java.sql.Connection` which wraps a PostgreSQL connection.
+- The health checks of `HikariCP` and `Carmine`, and
+  `toyokumo.commons.ring.middleware.health/wrap-health-check` passed the
+  exception to `clojure.tools.logging` as a part of the message. It is now
+  passed as the throwable, so the logging backend gets the exception itself.
 
 ## 0.4.262
 

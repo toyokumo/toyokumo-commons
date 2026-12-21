@@ -18,5 +18,5 @@
     (try
       (some? (car/wcar this (car/ping)))
       (catch Exception e
-        (log/error "Carmine is dead" e)
+        (log/error e "Carmine is dead")
         false))))

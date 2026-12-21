@@ -1,0 +1,255 @@
+(ns toyokumo.commons.email.send-grid-test
+  (:require
+   [clojure.core.async :as a]
+   [clojure.test :refer [deftest testing is]]
+   [com.stuartsierra.component :as component]
+   [toyokumo.commons.email :as tc.email]
+   [toyokumo.commons.email.send-grid :as sut])
+  (:import
+   (com.sun.net.httpserver
+    HttpHandler
+    HttpServer)
+   (java.net
+    InetSocketAddress)
+   (java.util.concurrent
+    Executors)))
+
+(def ^:private pool-defaults
+  {:max-connections 200
+   :connection-ttl 300
+   :idle-timeout 30
+   :io-thread-count 2
+   :connection-timeout 10000
+   :socket-timeout 30000})
+
+(def ^:private stub-delay-msec
+  "How long the stub waits before it responds"
+  (atom 0))
+
+(defn- with-stub-server
+  "Run f with the base URL of a local stub of the SendGrid API and an atom which
+  holds the remote port of every request the stub received.
+  Requests from the same connection have the same remote port."
+  [f]
+  (let [remote-ports (atom [])
+        executor (Executors/newFixedThreadPool 8)
+        server (doto (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+                 (.createContext "/" (reify HttpHandler
+                                       (handle [_ exchange]
+                                         (swap! remote-ports conj (.getPort (.getRemoteAddress exchange)))
+                                         (slurp (.getRequestBody exchange))
+                                         (Thread/sleep (long @stub-delay-msec))
+                                         (.sendResponseHeaders exchange 202 -1)
+                                         (.close exchange))))
+                 (.setExecutor executor)
+                 (.start))]
+    (try
+      (f (str "http://127.0.0.1:" (.getPort (.getAddress server))) remote-ports)
+      (finally
+        (.stop server 0)
+        (.shutdownNow executor)))))
+
+(defn- io-thread-count
+  []
+  (->> (keys (Thread/getAllStackTraces))
+       (filter #(.startsWith (.getName ^Thread %) "I/O dispatcher"))
+       (count)))
+
+(defn- wait-until
+  [pred]
+  (loop [n 50]
+    (cond
+      (pred) true
+      (zero? n) false
+      :else (do (Thread/sleep 100)
+                (recur (dec n))))))
+
+(deftest new-send-grid-test
+  (is (= (sut/map->SendGrid (merge pool-defaults
+                                   {:api-token "SG.test"
+                                    :max-retry 0
+                                    :retry-wait 1000
+                                    :api-base-url "https://api.sendgrid.com"}))
+         (sut/new-send-grid {:api-token "SG.test"})))
+  (is (= (sut/map->SendGrid (merge pool-defaults
+                                   {:api-token "SG.test"
+                                    :default-email-body {:from {:email "test@example.com"}}
+                                    :max-retry 5
+                                    :retry-wait 2000
+                                    :rate-limit 300
+                                    :api-base-url "https://api.sendgrid.com"}))
+         (sut/new-send-grid {:api-token "SG.test"
+                             :default-email-body {:from {:email "test@example.com"}}
+                             :max-retry 5
+                             :retry-wait 2000
+                             :rate-limit 300})))
+  (is (= (sut/map->SendGrid {:api-token "SG.test"
+                             :max-retry 0
+                             :retry-wait 1000
+                             :api-base-url "https://api.sendgrid.com"
+                             :max-connections 10
+                             :connection-ttl 60
+                             :idle-timeout 5
+                             :io-thread-count 1
+                             :connection-timeout 1000
+                             :socket-timeout 2000})
+         (sut/new-send-grid {:api-token "SG.test"
+                             :max-connections 10
+                             :connection-ttl 60
+                             :idle-timeout 5
+                             :io-thread-count 1
+                             :connection-timeout 1000
+                             :socket-timeout 2000}))))
+
+(deftest map->SendGrid-test
+  (testing "start and stop test"
+    (let [sg (sut/new-send-grid {:api-token "SG.test"})
+          started (component/start sg)]
+      (try
+        (is (nil? (:rate-limiter started)))
+        (is (some? (:conn-mgr started)))
+        (is (some? (:http-client started)))
+        (let [restarted (component/start started)]
+          (is (identical? (:conn-mgr started) (:conn-mgr restarted))
+              "start does not create another pool")
+          (is (identical? (:http-client started) (:http-client restarted))
+              "start does not create another client"))
+        (let [restarted (component/start (assoc started
+                                                :rate-limit 100
+                                                :api-base-url "http://localhost:1"))]
+          (is (some? (:rate-limiter restarted)))
+          (is (= "http://localhost:1/v3/mail/send" (:send-url restarted)))
+          (is (= "http://localhost:1/v3/suppression/bounces" (:bounce-url restarted)))
+          (is (identical? (:conn-mgr started) (:conn-mgr restarted))))
+        (finally
+          (let [stopped (component/stop started)]
+            (is (nil? (:conn-mgr stopped)))
+            (is (nil? (:http-client stopped)))
+            (is (= stopped (component/stop stopped))
+                "stop is idempotent")))))
+    (let [sg (sut/new-send-grid {:api-token "SG.test"
+                                 :rate-limit 300})
+          started (component/start sg)]
+      (try
+        (is (some? (:rate-limiter started)))
+        (finally
+          (component/stop started)))))
+
+  (testing "Email test"
+    (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"}))]
+      (try
+        (tc.email/email sg {})
+        (finally
+          (component/stop sg))))))
+
+(deftest connection-pool-test
+  (testing "sequential requests reuse one connection"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url}))]
+          (try
+            (dotimes [_ 5]
+              (let [resp (tc.email/email sg {:body {:subject "test"}})]
+                (is (tc.email/success? sg resp))
+                (is (= 202 (:status resp)))))
+            (is (= 5 (count @remote-ports)))
+            (is (= 1 (count (set @remote-ports))))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "bounce requests share the pool with email requests"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url}))]
+          (try
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 202 (:status (tc.email/retrieve-all-bounces sg))))
+            (is (= 202 (:status (tc.email/delete-bounces sg {:emails ["a@example.com"]}))))
+            (is (= 1 (count (set @remote-ports))))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "concurrent requests never use more than max-connections"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-connections 2}))]
+          (try
+            (let [chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
+                              (range 20))]
+              (doseq [c chans]
+                (is (= 202 (:status (a/<!! c))))))
+            (is (= 20 (count @remote-ports)))
+            (is (<= (count (set @remote-ports)) 2))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "a connection which has been idle longer than idle-timeout is not reused"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :idle-timeout 1}))]
+          (try
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (Thread/sleep 1500)
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 2 (count (set @remote-ports))))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "a connection older than connection-ttl is not reused even if it is not idle"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :connection-ttl 1
+                                                      :idle-timeout 30}))]
+          (try
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (is (= 1 (count (set @remote-ports)))
+                "reused before the TTL")
+            ;; Keep the connection busy so that it never gets idle for long
+            (dotimes [_ 5]
+              (Thread/sleep 300)
+              (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}})))))
+            (is (< 1 (count (set @remote-ports)))
+                "replaced after the TTL")
+            (finally
+              (component/stop sg)))))))
+
+  (testing "a request which takes longer than socket-timeout fails, and the pool keeps working"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :socket-timeout 200}))]
+          (try
+            ;; The I/O reactor looks for timed out connections only about once a second,
+            ;; and a timeout of 200 msec took about 2 seconds to fire when measured,
+            ;; so the stub must be much slower than that.
+            (reset! stub-delay-msec 5000)
+            (let [resp (tc.email/email sg {:body {:subject "test"}})]
+              (is (instance? java.net.SocketTimeoutException resp))
+              (is (false? (tc.email/success? sg resp))))
+            (reset! stub-delay-msec 0)
+            (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+            (finally
+              (reset! stub-delay-msec 0)
+              (component/stop sg)))))))
+
+  (testing "stop releases the I/O threads"
+    (with-stub-server
+      (fn [url _]
+        (let [before (io-thread-count)
+              sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :io-thread-count 3}))]
+          (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+          (is (= (+ before 3) (io-thread-count)))
+          (component/stop sg)
+          (is (wait-until #(= before (io-thread-count)))))))))

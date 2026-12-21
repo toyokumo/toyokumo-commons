@@ -40,6 +40,9 @@
   converted between bytes and `String` with the default charset of the JVM,
   so non-ASCII characters were broken where it is not UTF-8 (for example
   Java 17 or older without a UTF-8 locale). They now always use UTF-8.
+- `toyokumo.commons.db.postgresql/copy-in`: it threw `ClassCastException`
+  unless the connection came from HikariCP. It now works with any datasource
+  or `java.sql.Connection` which wraps a PostgreSQL connection.
 
 ## 0.4.262
 

@@ -13,7 +13,10 @@ pom.xml.asc
 .cpcache
 
 # clj-kondo
-.clj-kondo/.cache
+# Only our own config is tracked. Configs imported from dependencies
+# (by clojure-lsp or `clj-kondo --copy-configs`) and the cache are local.
+.clj-kondo/*
+!.clj-kondo/config.edn
 
 # Intellij
 .idea/**/workspace.xml
@@ -37,3 +40,6 @@ pom.xml.asc
 .idea/git_toolbox_prj.xml
 
 .lsp/
+
+# macOS
+.DS_Store

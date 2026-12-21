@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Security
+- `toyokumo.commons.valkey.glide.ring.session/glide-store` used the session
+  key from the cookie as a Valkey key as it was. A client could send any key
+  name in the cookie, so that the store read the key as its session,
+  overwrote it with session data and a TTL, or deleted it. The store now only
+  uses keys of the form `<key-prefix>:<lowercase UUID>`, which is the form of
+  the keys it generates. A key of any other form is read as no session, and
+  writing to it generates a new key.
+- `glide-store`: a request that read a session before it was deleted (e.g. on
+  logout) or expired could write the session back and restore it. Writing to
+  an existing session key now uses `SET ... XX`, so a session that no longer
+  exists is not written. carmine 3.8.1 fixes the same two issues in
+  `taoensso.carmine.ring/carmine-store`.
+- **Possibly breaking**: if you pass session keys of your own form to
+  `write-session`, they are no longer used. If you migrated sessions from
+  `carmine-store`, use the same `:key-prefix` as carmine did (carmine's
+  default is `"carmine:session"`); sessions under another prefix are read as
+  no session.
+
 ### Changed
 - Bump dependencies: `com.taoensso/carmine` 3.8.1, `com.taoensso/nippy`
   3.10.1, `hikari-cp/hikari-cp` 4.1.1, `info.sunng/ring-jetty9-adapter`

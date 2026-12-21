@@ -150,7 +150,16 @@ so applications can supply their own.
 
 `:key-prefix` is required; `:expiration-secs` defaults to 30 days. Session
 values go through the client's codec, so with `carmine-compat` existing
-sessions written by carmine's `carmine-store` remain readable.
+sessions written by carmine's `carmine-store` remain readable, as long as
+`:key-prefix` is the one carmine used (carmine's default is
+`"carmine:session"`).
+
+Session keys come from cookies, so the store only uses keys of the form
+`<key-prefix>:<lowercase UUID>`, which is the form of the keys it generates.
+A key of any other form is read as no session, and writing to it generates a
+new key. Updating a session uses `SET ... XX`, so a request that read the
+session before it was deleted (e.g. on logout) or expired does not restore
+it.
 
 ## Migrating from carmine
 

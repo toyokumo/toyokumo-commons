@@ -22,7 +22,7 @@
             (recur restc)
             false)))
       (catch Exception e
-        (log/error "A component throws exception" e)
+        (log/error e "A component throws exception")
         false))))
 
 (defn wrap-health-check

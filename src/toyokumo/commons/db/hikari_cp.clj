@@ -31,6 +31,6 @@
       (try
         (= 1 (:alive (jdbc/execute-one! this ["select 1 as alive"])))
         (catch Exception e
-          (log/error "HikariCP is dead" e)
+          (log/error e "HikariCP is dead")
           false))
       false)))

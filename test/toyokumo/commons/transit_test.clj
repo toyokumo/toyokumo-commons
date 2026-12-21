@@ -1,5 +1,6 @@
 (ns toyokumo.commons.transit-test
   (:require
+   [clojure.java.shell :as shell]
    [clojure.test :refer :all]
    [cognitect.transit :as t]
    [toyokumo.commons.transit :refer [transit-encode transit-decode]])
@@ -54,3 +55,18 @@
              (transit-decode
               (transit-encode {:now now} {:opts {:handlers instant-write-handler}})
               {:opts {:handlers instant-read-handler}}))))))
+
+(deftest non-utf-8-default-charset-test
+  ;; The default charset can not be changed in a running JVM, so run another one.
+  ;; The code has only ASCII characters so that it does not depend on how arguments are decoded.
+  (let [code (str "(require '[toyokumo.commons.transit :as t])"
+                  "(let [v {:name \"\\u65e5\\u672c\\u8a9e\"}]"
+                  "  (print [(str (java.nio.charset.Charset/defaultCharset))"
+                  "          (= v (t/transit-decode (t/transit-encode v)))]))")
+        {:keys [exit out err]} (shell/sh (str (System/getProperty "java.home") "/bin/java")
+                                         "-Dfile.encoding=US-ASCII"
+                                         "-cp" (System/getProperty "java.class.path")
+                                         "clojure.main" "-e" code)]
+    (is (zero? exit) err)
+    (is (= "[US-ASCII true]" out)
+        "non-ASCII characters round-trip where the default charset is not UTF-8")))

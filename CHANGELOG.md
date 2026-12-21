@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.5.300
+
 ### Fixed
 - The API documentation on cljdoc was not generated, because cljdoc could not
   load the namespaces which need the PostgreSQL driver, lacinia, superlifter

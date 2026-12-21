@@ -14,7 +14,8 @@
    (java.sql
     Connection)
    (org.postgresql.copy
-    CopyManager)
+    CopyManager
+    PGCopyOutputStream)
    (org.postgresql.core
     BaseConnection)))
 
@@ -36,6 +37,25 @@
    ^Reader reader]
   (let [cm (CopyManager. (.unwrap conn BaseConnection))]
     (.copyIn cm sql reader)))
+
+(defn- copy-in-rows
+  "Write rows as CSV straight into COPY, so the whole CSV is never held in memory."
+  [^Connection conn
+   ^String sql
+   rows]
+  (let [base-conn ^BaseConnection (.unwrap conn BaseConnection)
+        out (PGCopyOutputStream. (.copyIn (CopyManager. base-conn) sql))]
+    (try
+      (let [writer (.getEncodingWriter (.getEncoding base-conn) out)
+            printer (tc.csv/csv-printer writer {:format :postgresql-csv})]
+        (tc.csv/write-all printer rows)
+        (.flush writer)
+        (.endCopy out))
+      (finally
+        ;; COPY is still active when writing rows failed.
+        ;; It must be cancelled, otherwise the connection is left in the middle of COPY.
+        (when (.isActive out)
+          (.cancelCopy out))))))
 
 (s/defn copy-in :- s/Int
   "Use COPY FROM STDIN for very fast copying from a Reader into a database table
@@ -64,12 +84,7 @@
                  (copy-in* conn sql reader))
 
                :else
-               (with-open [reader (let [sb (StringBuilder.)
-                                        printer (tc.csv/csv-printer
-                                                 sb {:format :postgresql-csv})]
-                                    (tc.csv/write-all printer values)
-                                    (StringReader. (str sb)))]
-                 (copy-in* conn sql reader))))]
+               (copy-in-rows conn sql values)))]
     (if (instance? Connection ds)
       (f* ds)
       (with-open [conn (jdbc/get-connection ds)]

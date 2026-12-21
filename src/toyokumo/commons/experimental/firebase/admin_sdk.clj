@@ -47,12 +47,15 @@
 (defrecord FirebaseAdmin [service-account-key service-account-key-path ^FirebaseApp app ^FirebaseOptions$Builder options-builder]
   component/Lifecycle
   (start [this]
-    (with-open [is (service-account-key-stream service-account-key service-account-key-path)]
-      (assoc this
-             :app (let [opts (-> (or options-builder (FirebaseOptions/builder))
-                                 (.setCredentials (GoogleCredentials/fromStream is))
-                                 (.build))]
-                    (FirebaseApp/initializeApp opts)))))
+    ;; The default FirebaseApp can be initialized only once, so a started component is returned as it is.
+    (if app
+      this
+      (with-open [is (service-account-key-stream service-account-key service-account-key-path)]
+        (assoc this
+               :app (let [opts (-> (or options-builder (FirebaseOptions/builder))
+                                   (.setCredentials (GoogleCredentials/fromStream is))
+                                   (.build))]
+                      (FirebaseApp/initializeApp opts))))))
   (stop [this]
     (when app
       (.delete app))

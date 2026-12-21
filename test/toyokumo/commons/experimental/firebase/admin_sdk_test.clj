@@ -101,6 +101,21 @@
           (component/start (sut/map->FirebaseAdmin {:service-account-key-path "/path/to/nowhere.json"}))))
     (is (empty? (FirebaseApp/getApps))))
 
+  (testing "start is idempotent"
+    (let [started (component/start (sut/map->FirebaseAdmin {:service-account-key (dummy-service-account-json)}))
+          restarted (component/start started)]
+      (is (identical? (:app started) (:app restarted)))
+      (is (default-app-initialized?))
+      (component/stop restarted)))
+
+  (testing "a stopped component can be started again"
+    (let [stopped (component/stop (component/start (sut/map->FirebaseAdmin {:service-account-key (dummy-service-account-json)})))
+          restarted (component/start stopped)]
+      (is (instance? FirebaseApp (:app restarted)))
+      (is (default-app-initialized?))
+      (is (nil? (:app (component/stop (component/stop restarted)))))
+      (is (empty? (FirebaseApp/getApps)))))
+
   (testing "stop deletes the default app"
     (let [stopped (component/stop (component/start (sut/map->FirebaseAdmin {:service-account-key (dummy-service-account-json)})))]
       (is (nil? (:app stopped)))

@@ -26,6 +26,10 @@
   "How long the stub waits before it responds"
   (atom 0))
 
+(def ^:private stub-requests
+  "Every request the stub received, as a map of :method, :path, :authorization and :body"
+  (atom []))
+
 (defn- with-stub-server
   "Run f with the base URL of a local stub of the SendGrid API and an atom which
   holds the remote port of every request the stub received.
@@ -37,12 +41,18 @@
                  (.createContext "/" (reify HttpHandler
                                        (handle [_ exchange]
                                          (swap! remote-ports conj (.getPort (.getRemoteAddress exchange)))
-                                         (slurp (.getRequestBody exchange))
+                                         (swap! stub-requests conj
+                                                {:method (.getRequestMethod exchange)
+                                                 :path (.getPath (.getRequestURI exchange))
+                                                 :authorization (.getFirst (.getRequestHeaders exchange)
+                                                                           "Authorization")
+                                                 :body (slurp (.getRequestBody exchange))})
                                          (Thread/sleep (long @stub-delay-msec))
                                          (.sendResponseHeaders exchange 202 -1)
                                          (.close exchange))))
                  (.setExecutor executor)
                  (.start))]
+    (reset! stub-requests [])
     (try
       (f (str "http://127.0.0.1:" (.getPort (.getAddress server))) remote-ports)
       (finally
@@ -136,11 +146,22 @@
           (component/stop started)))))
 
   (testing "Email test"
-    (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"}))]
-      (try
-        (tc.email/email sg {})
-        (finally
-          (component/stop sg))))))
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :default-email-body {:from {:email "from@example.com"}}}))]
+          (try
+            (let [resp (tc.email/email sg {:body {:subject "test"}})]
+              (is (= 202 (:status resp)))
+              (is (true? (tc.email/success? sg resp))))
+            (is (= [{:method "POST"
+                     :path "/v3/mail/send"
+                     :authorization "Bearer SG.test"
+                     :body "{\"from\":{\"email\":\"from@example.com\"},\"subject\":\"test\"}"}]
+                   @stub-requests))
+            (finally
+              (component/stop sg))))))))
 
 (deftest connection-pool-test
   (testing "sequential requests reuse one connection"

@@ -208,7 +208,10 @@
                                                       :api-base-url url
                                                       :socket-timeout 200}))]
           (try
-            (reset! stub-delay-msec 1000)
+            ;; The I/O reactor looks for timed out connections only about once a second,
+            ;; and a timeout of 200 msec took about 2 seconds to fire when measured,
+            ;; so the stub must be much slower than that.
+            (reset! stub-delay-msec 5000)
             (let [resp (tc.email/email sg {:body {:subject "test"}})]
               (is (instance? java.net.SocketTimeoutException resp))
               (is (false? (tc.email/success? sg resp))))

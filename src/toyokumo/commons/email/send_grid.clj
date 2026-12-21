@@ -248,6 +248,8 @@
   connection-timeout -  milliseconds to wait for a connection to be established
                         optional, default 10000
   socket-timeout     -  milliseconds to wait for data from SendGrid
+                        Timed out connections are looked for only about once a second,
+                        so a request can take a few seconds longer than this to fail.
                         optional, default 30000"
   [{:keys [:api-token
            :default-email-body

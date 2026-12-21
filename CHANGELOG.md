@@ -25,6 +25,14 @@
   `:connection-ttl`, `:idle-timeout`, `:io-thread-count`,
   `:connection-timeout` and `:socket-timeout`.
 
+### Fixed
+- `toyokumo.commons.email.send-grid`: a `429 Too Many Requests` response
+  without a usable `X-RateLimit-Reset` header (missing, not a number, or in
+  the past) was retried immediately, so requests were sent without a break
+  while SendGrid kept returning 429. It now waits for `:retry-wait` before the
+  retry. A header which is not a number no longer makes the request return
+  `nil`.
+
 ## 0.4.262
 
 ### Security

@@ -23,9 +23,11 @@
                        :decode-key-fn keyword}))
 
 (defn- get-x-rate-limit-reset
+  "The UNIX timestamp in seconds at which the rate limit is reset,
+  or nil if the response does not have a usable one"
   [resp]
   (some-> (get-in resp [:headers "X-RateLimit-Reset"])
-          (Integer/parseInt)))
+          (parse-long)))
 
 (defn- calc-sleep-msec
   [resp]
@@ -61,8 +63,9 @@
           ;; https://sendgrid.com/docs/API_Reference/Web_API_v3/How_To_Use_The_Web_API_v3/rate_limits.html
           (and (not (instance? Throwable resp))
                (= (:status resp) 429))
-          (do (when-let [sleep (calc-sleep-msec resp)]
-                (a/<! (a/timeout sleep)))
+          ;; It is retried without consuming max-retry. Always wait before the retry,
+          ;; otherwise requests are sent without a break while SendGrid keeps returning 429.
+          (do (a/<! (a/timeout (or (calc-sleep-msec resp) retry-wait)))
               (recur remaining
                      resp))
 

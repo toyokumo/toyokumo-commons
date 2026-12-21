@@ -30,6 +30,16 @@
   "Every request the stub received, as a map of :method, :path, :authorization and :body"
   (atom []))
 
+(def ^:private stub-responses
+  "Responses the stub returns in order, as maps of :status and :headers.
+  It returns 202 when this is empty."
+  (atom []))
+
+(defn- next-stub-response
+  []
+  (let [[old _] (swap-vals! stub-responses #(vec (rest %)))]
+    (or (first old) {:status 202})))
+
 (defn- with-stub-server
   "Run f with the base URL of a local stub of the SendGrid API and an atom which
   holds the remote port of every request the stub received.
@@ -48,11 +58,15 @@
                                                                            "Authorization")
                                                  :body (slurp (.getRequestBody exchange))})
                                          (Thread/sleep (long @stub-delay-msec))
-                                         (.sendResponseHeaders exchange 202 -1)
+                                         (let [{:keys [status headers]} (next-stub-response)]
+                                           (doseq [[k v] headers]
+                                             (.add (.getResponseHeaders exchange) k v))
+                                           (.sendResponseHeaders exchange (int status) -1))
                                          (.close exchange))))
                  (.setExecutor executor)
                  (.start))]
     (reset! stub-requests [])
+    (reset! stub-responses [])
     (try
       (f (str "http://127.0.0.1:" (.getPort (.getAddress server))) remote-ports)
       (finally
@@ -160,6 +174,63 @@
                      :authorization "Bearer SG.test"
                      :body "{\"from\":{\"email\":\"from@example.com\"},\"subject\":\"test\"}"}]
                    @stub-requests))
+            (finally
+              (component/stop sg))))))))
+
+(defn- email-with-elapsed-msec
+  [sg]
+  (let [start (System/nanoTime)
+        resp (tc.email/email sg {:body {:subject "test"}})]
+    [resp (quot (- (System/nanoTime) start) 1000000)]))
+
+(deftest too-many-requests-test
+  (testing "wait for retry-wait when 429 does not have X-RateLimit-Reset"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :retry-wait 300}))]
+          (try
+            (reset! stub-responses [{:status 429} {:status 429}])
+            (let [[resp msec] (email-with-elapsed-msec sg)]
+              (is (= 202 (:status resp)))
+              (is (= 3 (count @stub-requests))
+                  "429 is retried even though max-retry is 0")
+              (is (<= 600 msec)
+                  "waited for retry-wait before each retry"))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "wait for retry-wait when X-RateLimit-Reset is not a number or is in the past"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :retry-wait 300}))]
+          (try
+            (reset! stub-responses [{:status 429 :headers {"X-RateLimit-Reset" "soon"}}
+                                    {:status 429 :headers {"X-RateLimit-Reset" "1"}}])
+            (let [[resp msec] (email-with-elapsed-msec sg)]
+              (is (= 202 (:status resp)))
+              (is (= 3 (count @stub-requests)))
+              (is (<= 600 msec)))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "wait until X-RateLimit-Reset when it is in the future"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :retry-wait 60000}))
+              reset (+ 3 (quot (System/currentTimeMillis) 1000))]
+          (try
+            (reset! stub-responses [{:status 429 :headers {"X-RateLimit-Reset" (str reset)}}])
+            (let [[resp msec] (email-with-elapsed-msec sg)]
+              (is (= 202 (:status resp)))
+              (is (= 2 (count @stub-requests)))
+              (is (<= 1500 msec 10000)
+                  "waited until the reset, not for retry-wait"))
             (finally
               (component/stop sg))))))))
 

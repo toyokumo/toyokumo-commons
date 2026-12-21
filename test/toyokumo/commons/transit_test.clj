@@ -43,6 +43,11 @@
                                               :kw :kw
                                               :name "foo"
                                               :some-key 3.3}))))))
+  (testing "non-ASCII characters"
+    (is (= "[\"^ \",\"~:name\",\"日本語\"]"
+           (transit-encode {:name "日本語"})))
+    (is (= {:name "日本語" :emoji "🍣"}
+           (transit-decode (transit-encode {:name "日本語" :emoji "🍣"})))))
   (testing "type extension"
     (let [now (Instant/now)]
       (is (= {:now now}

@@ -36,6 +36,10 @@
   `jsonb` value which is not an object or an array threw an exception
   (`NullPointerException` for the JSON `null`, `ClassCastException` for a
   string, a number or a boolean). They are now returned as they are.
+- `toyokumo.commons.transit` (Clojure): `transit-encode` and `transit-decode`
+  converted between bytes and `String` with the default charset of the JVM,
+  so non-ASCII characters were broken where it is not UTF-8 (for example
+  Java 17 or older without a UTF-8 locale). They now always use UTF-8.
 
 ## 0.4.262
 

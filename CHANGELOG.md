@@ -53,6 +53,10 @@
   back, and the options were ignored. It now starts a transaction on a
   connection which is in auto-commit mode. A connection whose auto-commit is
   turned off is still regarded as being in a transaction, as before.
+- `toyokumo.commons.email.send-grid`: an email which waited for `:rate-limit`
+  blocked a thread of core.async by `Thread/sleep`, one thread per waiting
+  email. The wait is now done without blocking a thread. The rate itself does
+  not change.
 
 ## 0.4.262
 

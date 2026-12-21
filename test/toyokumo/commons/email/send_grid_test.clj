@@ -345,3 +345,33 @@
           (is (= (+ before 3) (io-thread-count)))
           (component/stop sg)
           (is (wait-until #(= before (io-thread-count)))))))))
+
+(defn- threads-sleeping-in-rate-limiter
+  []
+  (->> (vals (Thread/getAllStackTraces))
+       (filter (fn [stack-trace]
+                 (some #(.startsWith (.getClassName ^StackTraceElement %) "diehard.rate_limiter")
+                       stack-trace)))
+       (count)))
+
+(deftest rate-limit-test
+  (with-stub-server
+    (fn [url _]
+      (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                    :api-base-url url
+                                                    :rate-limit 4}))]
+        (try
+          (let [start (System/nanoTime)
+                chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
+                            (range 6))
+                _ (Thread/sleep 200)
+                sleeping (threads-sleeping-in-rate-limiter)
+                resps (mapv a/<!! chans)
+                msec (quot (- (System/nanoTime) start) 1000000)]
+            (is (zero? sleeping)
+                "emails which wait for the rate limit do not block threads")
+            (is (= (repeat 6 202) (map :status resps)))
+            (is (<= 1400 msec)
+                "the 6th email is sent about 1500 msec later at 4 emails per second"))
+          (finally
+            (component/stop sg)))))))

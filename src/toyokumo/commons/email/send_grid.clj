@@ -6,7 +6,6 @@
    [clojure.core.async :as a]
    [clojure.tools.logging :as log]
    [com.stuartsierra.component :as component]
-   [diehard.core :as dh]
    [diehard.rate-limiter :as dh.rl]
    [jsonista.core :as json]
    [toyokumo.commons.email :as tc.email]
@@ -45,14 +44,23 @@
     response))
 
 (defn- request*
+  "Call request until it succeeds or max-retry is used up.
+  When rate-limiter is given, every call waits for its permit. The rate limiter only tells
+  how long to wait and the waiting is done here, so a waiting request does not block a thread."
   [{:keys [:max-retry
            :retry-wait]}
+   rate-limiter
    request]
   (a/go-loop [remaining (inc max-retry)
               result nil]
     (if-not (pos? remaining)
       (format-response result)
-      (let [c (a/chan 1)
+      (let [wait-msec (if rate-limiter
+                        (dh.rl/acquire! rate-limiter)
+                        0)
+            _ (when (pos? wait-msec)
+                (a/<! (a/timeout wait-msec)))
+            c (a/chan 1)
             handler (fn [resp]
                       (a/put! c resp)
                       (a/close! c))
@@ -134,20 +142,16 @@
    {:keys [:body]}]
   (let [body (tc.json/json-encode json-mapper (merge default-email-body body))
         req (assoc (base-request this) :body body)
-        request (if rate-limiter
-                  (fn [handler]
-                    (dh/with-rate-limiter {:ratelimiter rate-limiter}
-                      (http/post send-url req handler handler)))
-                  (fn [handler]
-                    (http/post send-url req handler handler)))]
-    (request* this request)))
+        request (fn [handler]
+                  (http/post send-url req handler handler))]
+    (request* this rate-limiter request)))
 
 (defn- retrieve-all-bounces*
   [{:as this :keys [:bounce-url]}]
   (let [req (base-request this)
         request (fn [handler]
                   (http/get bounce-url req handler handler))]
-    (request* this request)))
+    (request* this nil request)))
 
 (defn- delete-bounces*
   [{:as this :keys [:bounce-url]}
@@ -159,7 +163,7 @@
         req (assoc (base-request this) :body body)
         request (fn [handler]
                   (http/delete bounce-url req handler handler))]
-    (request* this request)))
+    (request* this nil request)))
 
 (defrecord SendGrid
   [api-token default-email-body max-retry retry-wait rate-limit rate-limiter
@@ -172,8 +176,10 @@
     ;; The others are cheap, so they always follow the current settings.
     (let [conn-mgr (or conn-mgr (make-conn-mgr this))]
       (assoc this
+             ;; With identity as sleep-fn, acquire! returns how long to wait instead of sleeping.
              :rate-limiter (when rate-limit
-                             (dh.rl/rate-limiter {:rate rate-limit}))
+                             (dh.rl/rate-limiter {:rate rate-limit
+                                                  :sleep-fn identity}))
              :send-url (str api-base-url "/v3/mail/send")
              :bounce-url (str api-base-url "/v3/suppression/bounces")
              :conn-mgr conn-mgr

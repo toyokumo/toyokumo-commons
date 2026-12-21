@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.5.305
+
 ### Security
 - `toyokumo.commons.valkey.glide.ring.session/glide-store` used the session
   key from the cookie as a Valkey key as it was. A client could send any key

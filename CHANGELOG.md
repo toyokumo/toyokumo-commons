@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Changed
+- `toyokumo.commons.email.send-grid`: a started `SendGrid` component now keeps
+  a connection pool and a HTTP client which are shared by every request.
+  Before this change every request created its own connection manager and
+  I/O threads, sent `Connection: close`, and paid for a TCP + TLS handshake.
+- **Possibly breaking**: the pool owns non-daemon threads. Call
+  `component/stop` on the component, otherwise the JVM does not exit.
+- **Possibly breaking**: the number of simultaneous connections is limited by
+  `:max-connections` (default 200). A request over the limit waits until a
+  connection is released instead of opening a new one. SendGrid speaks
+  HTTP/1.1, so one connection carries one request at a time; raise the limit
+  when you send more than about `max-connections / response time in seconds`
+  emails per second.
+- **Possibly breaking**: requests now time out. `:connection-timeout` defaults
+  to 10000 msec and `:socket-timeout` to 30000 msec; there was no timeout
+  before. A timed out request is returned as a `Throwable`, as other
+  connection errors are.
+
+### Added
+- `toyokumo.commons.email.send-grid/new-send-grid` accepts `:max-connections`,
+  `:connection-ttl`, `:idle-timeout`, `:io-thread-count`,
+  `:connection-timeout` and `:socket-timeout`.
+
 ## 0.4.262
 
 ### Security

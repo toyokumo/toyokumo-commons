@@ -17,12 +17,12 @@ docker-ps:
 .PHONY: lint
 lint:
 	cljstyle check
-	clj-kondo --lint "$$(clojure -Spath -M:dev)" --dependencies --copy-configs --skip-lint
+	clj-kondo --lint "$$(clojure -Spath -M:dev:optional)" --dependencies --copy-configs --skip-lint
 	clj-kondo --parallel --lint src/ --config '{:output {:pattern "::{{level}} file={{filename}},line={{row}},col={{col}}::{{message}}"}}'
 
 .PHONY: test
 test:
-	clojure -M:dev:test
+	clojure -M:dev:optional:test
 
 .PHONY: install
 install: clean

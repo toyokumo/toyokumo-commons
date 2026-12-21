@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- The API documentation on cljdoc was not generated, because cljdoc could not
+  load the namespaces which need the PostgreSQL driver, lacinia, superlifter
+  or the Firebase Admin SDK. pom.xml now lists them as optional dependencies.
+  They are still not added to your project transitively.
+
 ## 0.5.295
 
 ### Changed

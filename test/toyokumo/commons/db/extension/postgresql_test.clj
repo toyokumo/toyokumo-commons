@@ -32,6 +32,26 @@
              (db/fetch @h/hc
                        ["select * from json_test"])))))
 
+  (testing "JSON values other than an object"
+    (sut/read-json)
+    (let [row (db/fetch-one @h/hc
+                            ["select '[1, {\"a\": 2}]'::jsonb as arr,
+                                     '\"str\"'::jsonb as string,
+                                     '1'::jsonb as num,
+                                     'true'::jsonb as bool,
+                                     'null'::jsonb as json_null,
+                                     'null'::json as json_null_2,
+                                     null::jsonb as sql_null"])]
+      (is (= {:arr [1 {:a 2}]
+              :string "str"
+              :num 1
+              :bool true
+              :json-null nil
+              :json-null-2 nil
+              :sql-null nil}
+             row))
+      (is (= {:pgtype "jsonb"} (meta (:arr row))))))
+
   (testing "custom mapper"
     (sut/set-json-as-parameter)
     (sut/read-json (json/object-mapper {:decode-key-fn csk/->snake_case_keyword}))

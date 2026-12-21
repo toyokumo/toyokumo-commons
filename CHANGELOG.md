@@ -32,6 +32,10 @@
   while SendGrid kept returning 429. It now waits for `:retry-wait` before the
   retry. A header which is not a number no longer makes the request return
   `nil`.
+- `toyokumo.commons.db.extension.postgresql/read-json`: reading a `json` or
+  `jsonb` value which is not an object or an array threw an exception
+  (`NullPointerException` for the JSON `null`, `ClassCastException` for a
+  string, a number or a boolean). They are now returned as they are.
 
 ## 0.4.262
 

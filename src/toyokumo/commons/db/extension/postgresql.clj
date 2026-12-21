@@ -8,6 +8,7 @@
    [next.jdbc.result-set :as jdbc.rs])
   (:import
    (clojure.lang
+    IObj
     IPersistentMap)
    (java.sql
     PreparedStatement)
@@ -42,11 +43,15 @@
    (let [mapper (or mapper (json/object-mapper {:decode-key-fn keyword}))
          <-json (fn [v]
                   (json/read-value v mapper))
-         <-pgobject (fn [v]
+         <-pgobject (fn [^PGobject v]
                       (let [type (.getType v)
                             value (.getValue v)]
                         (if (#{"jsonb" "json"} type)
-                          (with-meta (<-json value) {:pgtype type})
+                          (let [x (<-json value)]
+                            ;; A JSON scalar or null is decoded to a value which can not have metadata
+                            (if (instance? IObj x)
+                              (with-meta x {:pgtype type})
+                              x))
                           value)))]
      (extend-protocol jdbc.rs/ReadableColumn
        PGobject

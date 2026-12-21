@@ -140,3 +140,31 @@
                       (db/fetch @h/hc ["select * from toyokumo_commons order by id"]))))))
       (finally
         (.delete csv-file)))))
+
+(deftest copy-in-sequence-test
+  (let [table :toyokumo-commons
+        columns [:uid :product]
+        products (fn []
+                   (map :product (db/fetch @h/hc ["select product from toyokumo_commons order by id"])))]
+    (testing "Characters which are not ASCII, and characters which are quoted in CSV"
+      (let [rows [[(UUID/randomUUID) "日本語の商品"]
+                  [(UUID/randomUUID) "comma, \"quote\" and\nnew line"]
+                  [(UUID/randomUUID) "😀"]]]
+        (is (= 3 (sut/copy-in @h/hc table columns rows)))
+        (is (= (map second rows) (products)))
+        (is (= 3 (db/execute-batch @h/hc ["delete from toyokumo_commons"])))))
+
+    (testing "Empty sequence"
+      (is (= 0 (sut/copy-in @h/hc table columns [])))
+      (is (= [] (products))))
+
+    (testing "No row is copied when making a row fails, and the connection can be used again"
+      (let [rows (concat [[(UUID/randomUUID) "product1"]
+                          [(UUID/randomUUID) "product2"]]
+                         (lazy-seq (throw (ex-info "test" {}))))]
+        (with-open [conn (jdbc/get-connection @h/hc)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"test"
+                (sut/copy-in conn table columns rows)))
+          (is (= [] (products)))
+          (is (= 1 (sut/copy-in conn table columns [[(UUID/randomUUID) "after"]])))
+          (is (= ["after"] (products))))))))

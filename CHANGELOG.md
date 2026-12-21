@@ -20,6 +20,16 @@
   before. A timed out request is returned as a `Throwable`, as other
   connection errors are.
 
+- `toyokumo.commons.db.postgresql/copy-in` with a sequence of rows writes the
+  rows into `COPY` as it reads them. Before this change it built the whole
+  CSV in memory first, twice. Copying 1,000,000 rows of about 110 characters
+  needed a heap of about 1 GB, and now runs in 64 MB when the rows are not
+  held elsewhere.
+- **Possibly breaking**: the connection is in the middle of `COPY` while the
+  rows are read. A lazy sequence of rows can not run a query on the same
+  connection while it is realized by `copy-in`. Realize it first, for example
+  with `vec`.
+
 ### Added
 - `toyokumo.commons.email.send-grid/new-send-grid` accepts `:max-connections`,
   `:connection-ttl`, `:idle-timeout`, `:io-thread-count`,

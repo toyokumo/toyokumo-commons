@@ -67,6 +67,9 @@
   blocked a thread of core.async by `Thread/sleep`, one thread per waiting
   email. The wait is now done without blocking a thread. The rate itself does
   not change.
+- `toyokumo.commons.experimental.firebase.admin-sdk`: `component/start` on a
+  started `FirebaseAdmin` threw `IllegalStateException` because the default
+  `FirebaseApp` already existed. It now returns the component as it is.
 
 ## 0.4.262
 

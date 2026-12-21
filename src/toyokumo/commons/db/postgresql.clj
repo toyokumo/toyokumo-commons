@@ -12,7 +12,8 @@
     Reader
     StringReader)
    (java.sql
-    Connection)
+    Connection
+    SQLException)
    (org.postgresql.copy
     CopyManager
     PGCopyOutputStream)
@@ -39,7 +40,12 @@
     (.copyIn cm sql reader)))
 
 (defn- copy-in-rows
-  "Write rows as CSV straight into COPY, so the whole CSV is never held in memory."
+  "Write rows as CSV straight into COPY, so the whole CSV is never held in memory.
+
+  Nothing here is closed by with-open on purpose.
+  Closing the PGCopyOutputStream, or the writer or the printer on top of it, ends the COPY,
+  which would copy the rows written so far even when making a later row failed.
+  The unwrapped connection is the one the caller owns, so it is not closed either."
   [^Connection conn
    ^String sql
    rows]
@@ -55,7 +61,10 @@
         ;; COPY is still active when writing rows failed.
         ;; It must be cancelled, otherwise the connection is left in the middle of COPY.
         (when (.isActive out)
-          (.cancelCopy out))))))
+          (try
+            (.cancelCopy out)
+            ;; The exception which made writing fail is the one to throw
+            (catch SQLException _)))))))
 
 (s/defn copy-in :- s/Int
   "Use COPY FROM STDIN for very fast copying from a Reader into a database table

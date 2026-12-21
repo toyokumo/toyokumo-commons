@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.5.295
+
 ### Changed
 - `toyokumo.commons.email.send-grid`: a started `SendGrid` component now keeps
   a connection pool and a HTTP client which are shared by every request.

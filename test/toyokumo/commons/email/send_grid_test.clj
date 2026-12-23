@@ -332,7 +332,7 @@
           (is (= 1 (count @stub-requests))))))))
 
 (deftest error-response-test
-  (testing "a response with an error status is returned as a response and is not retried"
+  (testing "a client error is returned as a response and is not retried"
     (with-stub-server
       (fn [url remote-ports]
         (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
@@ -340,7 +340,7 @@
                                                       :max-retry 2
                                                       :retry-wait 10}))]
           (try
-            (doseq [status [400 401 500]]
+            (doseq [status [400 401 413]]
               (reset! stub-requests [])
               (reset! stub-responses [{:status status
                                        :headers {"Content-Type" "application/json"}
@@ -397,6 +397,38 @@
               (finally
                 (component/stop sg)))))
 
+        (testing "a server error is retried up to max-retry"
+          (let [sg (new-started 2)]
+            (try
+              (doseq [status [500 502 503 504]
+                      :let [response {:status status
+                                      :headers {"Content-Type" "application/json"}
+                                      :body "{\"errors\":[{\"message\":\"test\"}]}"}]]
+                (reset! stub-requests [])
+                (reset! stub-responses (repeat 2 response))
+                (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+                (is (= 3 (count @stub-requests)))
+                (reset! stub-requests [])
+                (reset! stub-responses (repeat 3 response))
+                (let [resp (tc.email/email sg {:body {:subject "test"}})]
+                  (is (= status (:status resp))
+                      "the last response is returned when the retries are used up")
+                  (is (= {:errors [{:message "test"}]} (:body resp)))
+                  (is (false? (tc.email/success? sg resp))))
+                (is (= 3 (count @stub-requests))))
+              (finally
+                (component/stop sg)))))
+
+        (testing "max-retry is shared by server errors and failures without a response, but not by 429"
+          (let [sg (new-started 2)]
+            (try
+              (reset! stub-requests [])
+              (reset! stub-responses [{:status 503} {:status 429} {:status :drop} {:status 503}])
+              (is (= 503 (:status (tc.email/email sg {:body {:subject "test"}}))))
+              (is (= 4 (count @stub-requests)))
+              (finally
+                (component/stop sg)))))
+
         (testing "nothing is retried when max-retry is 0, not even by the HTTP client"
           (let [sg (new-started 0)]
             (try
@@ -406,6 +438,10 @@
                 (reset! stub-requests [])
                 (reset! stub-responses [{:status :drop}])
                 (is (instance? java.io.IOException (request)))
+                (is (= 1 (count @stub-requests)))
+                (reset! stub-requests [])
+                (reset! stub-responses [{:status 503}])
+                (is (= 503 (:status (request))))
                 (is (= 1 (count @stub-requests))))
               (finally
                 (component/stop sg)))))))))

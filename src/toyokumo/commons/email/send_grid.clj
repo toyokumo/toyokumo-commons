@@ -53,6 +53,11 @@
         response))
     response))
 
+(def ^:private retryable-status?
+  "Server errors which may be temporary. The official C# library of SendGrid retries the same ones.
+  https://github.com/sendgrid/sendgrid-csharp/blob/main/USE_CASES.md#transient-faults"
+  #{500 502 503 504})
+
 (defn- request*
   "Call request until it succeeds or max-retry is used up.
   When rate-limiter is given, every call waits for its permit.
@@ -80,13 +85,21 @@
                                          (.release ^Semaphore semaphore))))
                     ;; clj-http throws when the status is 400 or above. ex-data is the response.
                     (catch ExceptionInfo e
-                      (let [resp (ex-data e)]
-                        (if (= (:status resp) 429)
+                      (let [{:as resp :keys [:status]} (ex-data e)]
+                        (cond
                           ;; Always wait before the retry, otherwise requests are sent
                           ;; without a break while SendGrid keeps returning 429.
                           ;; https://sendgrid.com/docs/API_Reference/Web_API_v3/How_To_Use_The_Web_API_v3/rate_limits.html
+                          (= status 429)
                           (do (Thread/sleep (long (or (calc-sleep-msec resp) retry-wait)))
                               ::too-many-requests)
+
+                          (and (retryable-status? status)
+                               (pos? remaining))
+                          (do (Thread/sleep (long retry-wait))
+                              ::retry)
+
+                          :else
                           (format-response resp))))
                     ;; unexpected error
                     (catch Exception e
@@ -239,7 +252,14 @@
                         with mail send parameters
                         See https://sendgrid.api-docs.io/v3.0/mail-send/v3-mail-send
                         optional, default nil
-  max-retry          -  the number of retries that run when a send request fails unexpectedly
+  max-retry          -  the number of retries that run when a request fails without a response,
+                        such as a timeout, or with the status 500, 502, 503 or 504
+                        When they are used up, the last exception or response is returned.
+                        The same email may be delivered twice: SendGrid does not document
+                        whether it may have accepted the email of a failed request, and
+                        offers no way to mark a request as a retry.
+                        An outage can last much longer than the retries, so send the email
+                        again later by yourself if it must be delivered.
                         optional, default 0
   retry-wait         -  milliseconds between retry
                         optional, default 1000

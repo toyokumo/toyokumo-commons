@@ -19,6 +19,14 @@
     clj-http adds.
   - A response with a malformed JSON body is returned with the body as a string.
     `nil` was returned instead of the response before.
+- **Possibly breaking**: `toyokumo.commons.email.send-grid`: `:max-retry` also
+  applies to a response with the status 500, 502, 503 or 504. Only a request
+  which failed without a response, such as a timeout, was retried before. The
+  last response is returned when the retries are used up. The default of
+  `:max-retry` is 0, so nothing changes unless you set it.
+  - The same email may be delivered twice, as with the retry of a timeout.
+    SendGrid does not document whether it may have accepted the email of a
+    request which it answered with these statuses.
 
 ### Removed
 - `toyokumo.commons.email.send-grid/new-send-grid`: `:io-thread-count` is

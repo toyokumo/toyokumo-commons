@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.5.317
+
 ### Changed
 - `toyokumo.commons.email.send-grid`: requests are sent with blocking I/O on
   `clojure.core.async/io-thread` instead of the asynchronous client of

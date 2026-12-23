@@ -32,6 +32,12 @@
 - `toyokumo.commons.email.send-grid/new-send-grid`: `:io-thread-count` is
   ignored, because there are no I/O dispatch threads any more.
 
+### Fixed
+- `toyokumo.commons.email.send-grid`: a request which failed without a
+  response waited for `:retry-wait` even when it was not retried any more. The
+  exception was returned 1 second late with the default options. It now waits
+  only before a retry.
+
 ## 0.5.305
 
 ### Security

@@ -2,7 +2,6 @@
   (:require
    [clj-http.client :as http]
    [clj-http.conn-mgr :as http.conn]
-   [clj-http.core :as http.core]
    [clojure.core.async :as a]
    [clojure.tools.logging :as log]
    [com.stuartsierra.component :as component]
@@ -11,11 +10,12 @@
    [toyokumo.commons.email :as tc.email]
    [toyokumo.commons.json :as tc.json])
   (:import
-   (org.apache.http.conn
-    ConnectionKeepAliveStrategy)
-   (org.apache.http.impl.nio.client
-    CloseableHttpAsyncClient
-    HttpAsyncClientBuilder)))
+   (clojure.lang
+    ExceptionInfo)
+   (java.util.concurrent
+    TimeUnit)
+   (org.apache.http.impl.conn
+    PoolingHttpClientConnectionManager)))
 
 (def json-mapper
   (json/object-mapper {:escape-non-ascii true
@@ -45,93 +45,80 @@
 
 (defn- request*
   "Call request until it succeeds or max-retry is used up.
-  When rate-limiter is given, every call waits for its permit. The rate limiter only tells
-  how long to wait and the waiting is done here, so a waiting request does not block a thread."
+  When rate-limiter is given, every call waits for its permit.
+  It runs on an I/O thread (a virtual thread on Java 21+), so request and the waits
+  block only that thread.
+  Return a channel that receives the response, or the exception when there is none,
+  and then closes."
   [{:keys [:max-retry
            :retry-wait]}
    rate-limiter
    request]
-  (a/go-loop [remaining (inc max-retry)
-              result nil]
-    (if-not (pos? remaining)
-      (format-response result)
-      (let [wait-msec (if rate-limiter
-                        (dh.rl/acquire! rate-limiter)
-                        0)
-            _ (when (pos? wait-msec)
-                (a/<! (a/timeout wait-msec)))
-            c (a/chan 1)
-            handler (fn [resp]
-                      (a/put! c resp)
-                      (a/close! c))
-            _ (request handler)
-            resp (a/<! c)]
-        (cond
-          ;; too many request
-          ;; https://sendgrid.com/docs/API_Reference/Web_API_v3/How_To_Use_The_Web_API_v3/rate_limits.html
-          (and (not (instance? Throwable resp))
-               (= (:status resp) 429))
-          ;; It is retried without consuming max-retry. Always wait before the retry,
-          ;; otherwise requests are sent without a break while SendGrid keeps returning 429.
-          (do (a/<! (a/timeout (or (calc-sleep-msec resp) retry-wait)))
-              (recur remaining
-                     resp))
+  (a/io-thread
+   (loop [remaining max-retry]
+     (when rate-limiter
+       (dh.rl/acquire! rate-limiter))
+     (let [result (try
+                    (format-response (request))
+                    ;; clj-http throws when the status is 400 or above. ex-data is the response.
+                    (catch ExceptionInfo e
+                      (let [resp (ex-data e)]
+                        (if (= (:status resp) 429)
+                          ;; Always wait before the retry, otherwise requests are sent
+                          ;; without a break while SendGrid keeps returning 429.
+                          ;; https://sendgrid.com/docs/API_Reference/Web_API_v3/How_To_Use_The_Web_API_v3/rate_limits.html
+                          (do (Thread/sleep (long (or (calc-sleep-msec resp) retry-wait)))
+                              ::too-many-requests)
+                          (format-response resp))))
+                    ;; unexpected error
+                    (catch Exception e
+                      (Thread/sleep (long retry-wait))
+                      (if (pos? remaining)
+                        ::retry
+                        e)))]
+       (case result
+         ;; It is retried without consuming max-retry.
+         ::too-many-requests (recur remaining)
+         ::retry (recur (dec remaining))
+         result)))))
 
-          (not (instance? Throwable resp))
-          (format-response resp)
-
-          ;; unexpected error
-          :else
-          (do (a/<! (a/timeout retry-wait))
-              (recur (dec remaining)
-                     resp)))))))
+(defn- no-retry
+  "Turn off the automatic retry of Apache HttpClient, which sends a GET request again
+  up to 3 times by default, so that max-retry is the only thing that decides retries."
+  [_ex _count _context]
+  false)
 
 (defn- base-request
-  "Request options shared by every call.
-  conn-mgr and http-client must be passed together: with http-client alone clj-http
-  creates a throwaway connection manager per request and sends Connection: close."
+  "Request options shared by every call."
   [{:keys [:api-token
            :conn-mgr
-           :http-client
            :connection-timeout
            :socket-timeout]}]
   (cond-> {:headers {"Authorization" (str "Bearer " api-token)}
            :content-type :json
-           :async? true
-           :throw-exceptions false}
+           :retry-handler no-retry}
     connection-timeout (assoc :connection-timeout connection-timeout)
     socket-timeout (assoc :socket-timeout socket-timeout)
-    (and conn-mgr http-client) (assoc :connection-manager conn-mgr
-                                      :http-client http-client)))
+    conn-mgr (assoc :connection-manager conn-mgr)))
 
 (defn- make-conn-mgr
-  [{:keys [:max-connections :connection-ttl :io-thread-count]}]
-  (http.conn/make-reusable-async-conn-manager
+  ^PoolingHttpClientConnectionManager
+  [{:keys [:max-connections :connection-ttl]}]
+  (http.conn/make-reusable-conn-manager
    {:timeout connection-ttl
     :threads max-connections
     ;; every request goes to the same host, so the per-route limit is the total limit
-    :default-per-route max-connections
-    :io-config {:io-thread-count io-thread-count}}))
+    :default-per-route max-connections}))
 
-(defn- make-http-client
-  "Build the client that is shared by every request.
-  An idle connection is not leased again once idle-timeout has passed, so that
-  a connection the server has already closed is not picked up."
-  ^CloseableHttpAsyncClient
-  [{:keys [:idle-timeout]} conn-mgr]
-  (let [keep-alive (when idle-timeout
-                     (let [msec (* 1000 (long idle-timeout))]
-                       (reify ConnectionKeepAliveStrategy
-                         (getKeepAliveDuration [_ _ _] msec))))
-        client ^CloseableHttpAsyncClient
-        (http.core/build-async-http-client
-         {:async-http-builder-fns
-          [(fn [^HttpAsyncClientBuilder builder _]
-             (when keep-alive
-               (.setKeepAliveStrategy builder keep-alive)))]}
-         conn-mgr)]
-    (.start client)
-    client))
+(defn- close-idle-connections
+  "Close the connections which have been idle for idle-timeout, so that a connection
+  the server has already closed is not picked up.
+  The pool has no thread of its own, so this is called before every request."
+  [{:keys [:idle-timeout :conn-mgr]}]
+  (when (and idle-timeout conn-mgr)
+    (.closeIdleConnections ^PoolingHttpClientConnectionManager conn-mgr
+                           (long idle-timeout)
+                           TimeUnit/SECONDS)))
 
 (defn- email*
   "Send a email asynchronously"
@@ -142,15 +129,17 @@
    {:keys [:body]}]
   (let [body (tc.json/json-encode json-mapper (merge default-email-body body))
         req (assoc (base-request this) :body body)
-        request (fn [handler]
-                  (http/post send-url req handler handler))]
+        request (fn []
+                  (close-idle-connections this)
+                  (http/post send-url req))]
     (request* this rate-limiter request)))
 
 (defn- retrieve-all-bounces*
   [{:as this :keys [:bounce-url]}]
   (let [req (base-request this)
-        request (fn [handler]
-                  (http/get bounce-url req handler handler))]
+        request (fn []
+                  (close-idle-connections this)
+                  (http/get bounce-url req))]
     (request* this nil request)))
 
 (defn- delete-bounces*
@@ -161,40 +150,34 @@
                     {:emails emails})
                   (tc.json/json-encode json-mapper))
         req (assoc (base-request this) :body body)
-        request (fn [handler]
-                  (http/delete bounce-url req handler handler))]
+        request (fn []
+                  (close-idle-connections this)
+                  (http/delete bounce-url req))]
     (request* this nil request)))
 
 (defrecord SendGrid
   [api-token default-email-body max-retry retry-wait rate-limit rate-limiter
    api-base-url send-url bounce-url
-   max-connections connection-ttl idle-timeout io-thread-count
-   connection-timeout socket-timeout conn-mgr http-client]
+   max-connections connection-ttl idle-timeout
+   connection-timeout socket-timeout conn-mgr]
   component/Lifecycle
   (start [this]
-    ;; The pool and the client are created only once to make start idempotent.
-    ;; The others are cheap, so they always follow the current settings.
-    (let [conn-mgr (or conn-mgr (make-conn-mgr this))]
-      (assoc this
-             ;; With identity as sleep-fn, acquire! returns how long to wait instead of sleeping.
-             :rate-limiter (when rate-limit
-                             (dh.rl/rate-limiter {:rate rate-limit
-                                                  :sleep-fn identity}))
-             :send-url (str api-base-url "/v3/mail/send")
-             :bounce-url (str api-base-url "/v3/suppression/bounces")
-             :conn-mgr conn-mgr
-             :http-client (or http-client (make-http-client this conn-mgr)))))
+    (assoc this
+           :rate-limiter (when rate-limit
+                           (dh.rl/rate-limiter {:rate rate-limit}))
+           :send-url (str api-base-url "/v3/mail/send")
+           :bounce-url (str api-base-url "/v3/suppression/bounces")
+           ;; The pool is created only once to make start idempotent.
+           ;; The others are cheap, so they always follow the current settings.
+           :conn-mgr (or conn-mgr (make-conn-mgr this))))
   (stop [this]
-    (when http-client
-      (.close ^CloseableHttpAsyncClient http-client))
     (when conn-mgr
       (http.conn/shutdown-manager conn-mgr))
     (assoc this
            :rate-limiter nil
            :send-url nil
            :bounce-url nil
-           :conn-mgr nil
-           :http-client nil))
+           :conn-mgr nil))
 
   tc.email/Email
   (email [this params]
@@ -222,9 +205,13 @@
 (defn new-send-grid
   "Create a SendGrid instance
 
-  A started instance keeps a connection pool and a HTTP client which are shared by
-  every request. They own non-daemon threads, so you must call component/stop,
-  otherwise the JVM does not exit.
+  A started instance keeps a connection pool which is shared by every request.
+  Call component/stop to close its connections.
+
+  Every request runs with blocking I/O on clojure.core.async/io-thread, so the async
+  functions return immediately. Java 21 or later is recommended: a request uses
+  a virtual thread there, but a platform thread on older versions, also while it waits
+  for the rate limit, a retry or a connection.
 
   api-token          -  token that you get from SendGrid
                         required
@@ -252,13 +239,9 @@
                         It must be shorter than the idle timeout of SendGrid,
                         which was about 57 seconds when measured in 2026-12.
                         optional, default 30
-  io-thread-count    -  the number of I/O dispatch threads
-                        optional, default 2
   connection-timeout -  milliseconds to wait for a connection to be established
                         optional, default 10000
   socket-timeout     -  milliseconds to wait for data from SendGrid
-                        Timed out connections are looked for only about once a second,
-                        so a request can take a few seconds longer than this to fail.
                         optional, default 30000"
   [{:keys [:api-token
            :default-email-body
@@ -269,7 +252,6 @@
            :max-connections
            :connection-ttl
            :idle-timeout
-           :io-thread-count
            :connection-timeout
            :socket-timeout]}]
   (map->SendGrid {:api-token api-token
@@ -281,6 +263,5 @@
                   :max-connections (or max-connections 200)
                   :connection-ttl (or connection-ttl 300)
                   :idle-timeout (or idle-timeout 30)
-                  :io-thread-count (or io-thread-count 2)
                   :connection-timeout (or connection-timeout 10000)
                   :socket-timeout (or socket-timeout 30000)}))

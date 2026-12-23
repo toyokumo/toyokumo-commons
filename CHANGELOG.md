@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Changed
+- `toyokumo.commons.email.send-grid`: requests are sent with blocking I/O on
+  `clojure.core.async/io-thread` instead of the asynchronous client of
+  clj-http. The functions, their arguments and their return values are
+  unchanged, but the following differs.
+  - Java 21 or later is recommended. A request runs on a virtual thread there.
+    On older versions every running request uses a platform thread, also while
+    it waits for `:rate-limit`, a retry or a connection of the pool.
+  - The connection pool no longer owns threads. A `SendGrid` component which
+    is not stopped does not keep the JVM from exiting any more. Still call
+    `component/stop` to close its connections.
+  - `:socket-timeout` is accurate. A request could take a few seconds longer to fail.
+  - A request on a stopped component returns an exception.
+  - A response whose status is 400 or above has an extra key `:type`, which
+    clj-http adds.
+
+### Removed
+- `toyokumo.commons.email.send-grid/new-send-grid`: `:io-thread-count` is
+  ignored, because there are no I/O dispatch threads any more.
+
 ## 0.5.305
 
 ### Security

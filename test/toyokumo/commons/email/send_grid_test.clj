@@ -18,7 +18,6 @@
   {:max-connections 200
    :connection-ttl 300
    :idle-timeout 30
-   :io-thread-count 2
    :connection-timeout 10000
    :socket-timeout 30000})
 
@@ -31,8 +30,9 @@
   (atom []))
 
 (def ^:private stub-responses
-  "Responses the stub returns in order, as maps of :status and :headers.
-  It returns 202 when this is empty."
+  "Responses the stub returns in order, as maps of :status, :headers and :body.
+  It returns 202 when this is empty.
+  When :status is :drop, it closes the connection without a response."
   (atom []))
 
 (defn- next-stub-response
@@ -58,10 +58,15 @@
                                                                            "Authorization")
                                                  :body (slurp (.getRequestBody exchange))})
                                          (Thread/sleep (long @stub-delay-msec))
-                                         (let [{:keys [status headers]} (next-stub-response)]
-                                           (doseq [[k v] headers]
-                                             (.add (.getResponseHeaders exchange) k v))
-                                           (.sendResponseHeaders exchange (int status) -1))
+                                         (let [{:keys [status headers body]} (next-stub-response)]
+                                           (when-not (= :drop status)
+                                             (doseq [[k v] headers]
+                                               (.add (.getResponseHeaders exchange) k v))
+                                             (if body
+                                               (let [bs (.getBytes ^String body "UTF-8")]
+                                                 (.sendResponseHeaders exchange (int status) (alength bs))
+                                                 (.write (.getResponseBody exchange) bs))
+                                               (.sendResponseHeaders exchange (int status) -1))))
                                          (.close exchange))))
                  (.setExecutor executor)
                  (.start))]
@@ -72,21 +77,6 @@
       (finally
         (.stop server 0)
         (.shutdownNow executor)))))
-
-(defn- io-thread-count
-  []
-  (->> (keys (Thread/getAllStackTraces))
-       (filter #(.startsWith (.getName ^Thread %) "I/O dispatcher"))
-       (count)))
-
-(defn- wait-until
-  [pred]
-  (loop [n 50]
-    (cond
-      (pred) true
-      (zero? n) false
-      :else (do (Thread/sleep 100)
-                (recur (dec n))))))
 
 (deftest new-send-grid-test
   (is (= (sut/map->SendGrid (merge pool-defaults
@@ -114,14 +104,12 @@
                              :max-connections 10
                              :connection-ttl 60
                              :idle-timeout 5
-                             :io-thread-count 1
                              :connection-timeout 1000
                              :socket-timeout 2000})
          (sut/new-send-grid {:api-token "SG.test"
                              :max-connections 10
                              :connection-ttl 60
                              :idle-timeout 5
-                             :io-thread-count 1
                              :connection-timeout 1000
                              :socket-timeout 2000}))))
 
@@ -132,12 +120,9 @@
       (try
         (is (nil? (:rate-limiter started)))
         (is (some? (:conn-mgr started)))
-        (is (some? (:http-client started)))
         (let [restarted (component/start started)]
           (is (identical? (:conn-mgr started) (:conn-mgr restarted))
-              "start does not create another pool")
-          (is (identical? (:http-client started) (:http-client restarted))
-              "start does not create another client"))
+              "start does not create another pool"))
         (let [restarted (component/start (assoc started
                                                 :rate-limit 100
                                                 :api-base-url "http://localhost:1"))]
@@ -148,7 +133,6 @@
         (finally
           (let [stopped (component/stop started)]
             (is (nil? (:conn-mgr stopped)))
-            (is (nil? (:http-client stopped)))
             (is (= stopped (component/stop stopped))
                 "stop is idempotent")))))
     (let [sg (sut/new-send-grid {:api-token "SG.test"
@@ -321,10 +305,7 @@
                                                       :api-base-url url
                                                       :socket-timeout 200}))]
           (try
-            ;; The I/O reactor looks for timed out connections only about once a second,
-            ;; and a timeout of 200 msec took about 2 seconds to fire when measured,
-            ;; so the stub must be much slower than that.
-            (reset! stub-delay-msec 5000)
+            (reset! stub-delay-msec 2000)
             (let [resp (tc.email/email sg {:body {:subject "test"}})]
               (is (instance? java.net.SocketTimeoutException resp))
               (is (false? (tc.email/success? sg resp))))
@@ -334,25 +315,76 @@
               (reset! stub-delay-msec 0)
               (component/stop sg)))))))
 
-  (testing "stop releases the I/O threads"
+  (testing "a request after stop fails with an exception"
     (with-stub-server
       (fn [url _]
-        (let [before (io-thread-count)
-              sg (component/start (sut/new-send-grid {:api-token "SG.test"
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
                                                       :api-base-url url
-                                                      :io-thread-count 3}))]
+                                                      :retry-wait 10}))]
           (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
-          (is (= (+ before 3) (io-thread-count)))
-          (component/stop sg)
-          (is (wait-until #(= before (io-thread-count)))))))))
+          (let [stopped (component/stop sg)]
+            (doseq [sg [sg stopped]
+                    :let [resp (tc.email/email sg {:body {:subject "test"}})]]
+              (is (instance? Exception resp))
+              (is (false? (tc.email/success? sg resp)))))
+          (is (= 1 (count @stub-requests))))))))
 
-(defn- threads-sleeping-in-rate-limiter
-  []
-  (->> (vals (Thread/getAllStackTraces))
-       (filter (fn [stack-trace]
-                 (some #(.startsWith (.getClassName ^StackTraceElement %) "diehard.rate_limiter")
-                       stack-trace)))
-       (count)))
+(deftest error-response-test
+  (testing "a response with an error status is returned as a response and is not retried"
+    (with-stub-server
+      (fn [url remote-ports]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-retry 2
+                                                      :retry-wait 10}))]
+          (try
+            (doseq [status [400 401 500]]
+              (reset! stub-requests [])
+              (reset! stub-responses [{:status status
+                                       :headers {"Content-Type" "application/json"}
+                                       :body "{\"errors\":[{\"message\":\"test\"}]}"}])
+              (let [resp (tc.email/email sg {:body {:subject "test"}})]
+                (is (= status (:status resp)))
+                (is (= {:errors [{:message "test"}]} (:body resp)))
+                (is (false? (tc.email/success? sg resp))))
+              (is (= 1 (count @stub-requests))))
+            (is (= 1 (count (set @remote-ports)))
+                "the connection goes back to the pool")
+            (finally
+              (component/stop sg))))))))
+
+(deftest retry-test
+  (with-stub-server
+    (fn [url _]
+      (let [new-started #(component/start (sut/new-send-grid {:api-token "SG.test"
+                                                              :api-base-url url
+                                                              :max-retry %
+                                                              :retry-wait 10}))]
+        (testing "a request which fails without a response is retried up to max-retry"
+          (let [sg (new-started 2)]
+            (try
+              (reset! stub-responses (repeat 2 {:status :drop}))
+              (is (= 202 (:status (tc.email/email sg {:body {:subject "test"}}))))
+              (is (= 3 (count @stub-requests)))
+              (reset! stub-requests [])
+              (reset! stub-responses (repeat 3 {:status :drop}))
+              (is (instance? java.io.IOException (tc.email/email sg {:body {:subject "test"}})))
+              (is (= 3 (count @stub-requests)))
+              (finally
+                (component/stop sg)))))
+
+        (testing "nothing is retried when max-retry is 0, not even by the HTTP client"
+          (let [sg (new-started 0)]
+            (try
+              (doseq [request [#(tc.email/email sg {:body {:subject "test"}})
+                               #(tc.email/retrieve-all-bounces sg)
+                               #(tc.email/delete-bounces sg {:delete-all true})]]
+                (reset! stub-requests [])
+                (reset! stub-responses [{:status :drop}])
+                (is (instance? java.io.IOException (request)))
+                (is (= 1 (count @stub-requests))))
+              (finally
+                (component/stop sg)))))))))
 
 (deftest rate-limit-test
   (with-stub-server
@@ -364,12 +396,8 @@
           (let [start (System/nanoTime)
                 chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
                             (range 6))
-                _ (Thread/sleep 200)
-                sleeping (threads-sleeping-in-rate-limiter)
                 resps (mapv a/<!! chans)
                 msec (quot (- (System/nanoTime) start) 1000000)]
-            (is (zero? sleeping)
-                "emails which wait for the rate limit do not block threads")
             (is (= (repeat 6 202) (map :status resps)))
             (is (<= 1400 msec)
                 "the 6th email is sent about 1500 msec later at 4 emails per second"))

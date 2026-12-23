@@ -15,6 +15,7 @@
    (com.fasterxml.jackson.core
     JsonProcessingException)
    (java.util.concurrent
+    Semaphore
     TimeUnit)
    (org.apache.http.impl.conn
     PoolingHttpClientConnectionManager)))
@@ -65,7 +66,8 @@
   Return a channel that receives the response, or the exception when there is none,
   and then closes."
   [{:keys [:max-retry
-           :retry-wait]}
+           :retry-wait
+           :semaphore]}
    rate-limiter
    request]
   (a/io-thread
@@ -73,7 +75,14 @@
      (when rate-limiter
        (dh.rl/acquire! rate-limiter))
      (let [result (try
-                    (format-response (request))
+                    ;; Wait for a connection here and not in the pool. The pool waits inside
+                    ;; synchronized, so a waiting virtual thread keeps its carrier thread on
+                    ;; Java 21 to 23, and every request hangs when no carrier thread is left.
+                    (.acquire ^Semaphore semaphore)
+                    (format-response (try
+                                       (request)
+                                       (finally
+                                         (.release ^Semaphore semaphore))))
                     ;; clj-http throws when the status is 400 or above. ex-data is the response.
                     (catch ExceptionInfo e
                       (let [{:as resp :keys [:status]} (ex-data e)]
@@ -181,7 +190,7 @@
   [api-token default-email-body max-retry retry-wait rate-limit rate-limiter
    api-base-url send-url bounce-url
    max-connections connection-ttl idle-timeout
-   connection-timeout socket-timeout conn-mgr]
+   connection-timeout socket-timeout conn-mgr semaphore]
   component/Lifecycle
   (start [this]
     (assoc this
@@ -189,9 +198,10 @@
                            (dh.rl/rate-limiter {:rate rate-limit}))
            :send-url (str api-base-url "/v3/mail/send")
            :bounce-url (str api-base-url "/v3/suppression/bounces")
-           ;; The pool is created only once to make start idempotent.
+           ;; The pool and its semaphore are created only once to make start idempotent.
            ;; The others are cheap, so they always follow the current settings.
-           :conn-mgr (or conn-mgr (make-conn-mgr this))))
+           :conn-mgr (or conn-mgr (make-conn-mgr this))
+           :semaphore (or semaphore (Semaphore. max-connections))))
   (stop [this]
     (when conn-mgr
       (http.conn/shutdown-manager conn-mgr))
@@ -199,7 +209,8 @@
            :rate-limiter nil
            :send-url nil
            :bounce-url nil
-           :conn-mgr nil))
+           :conn-mgr nil
+           :semaphore nil))
 
   tc.email/Email
   (email [this params]

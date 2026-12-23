@@ -94,9 +94,9 @@
                           (format-response resp))))
                     ;; unexpected error
                     (catch Exception e
-                      (Thread/sleep (long retry-wait))
                       (if (pos? remaining)
-                        ::retry
+                        (do (Thread/sleep (long retry-wait))
+                            ::retry)
                         e)))]
        (case result
          ;; It is retried without consuming max-retry.

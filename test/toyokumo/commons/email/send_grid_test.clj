@@ -427,6 +427,21 @@
               (finally
                 (component/stop sg)))))
 
+        (testing "it waits for retry-wait only before a retry, not after the last failure"
+          (doseq [response [{:status :drop} {:status 503}]
+                  [max-retry min-msec max-msec] [[0 0 1000] [1 1000 2000]]]
+            (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                          :api-base-url url
+                                                          :max-retry max-retry
+                                                          :retry-wait 1000}))]
+              (try
+                (reset! stub-responses (repeat (inc max-retry) response))
+                (let [[resp msec] (email-with-elapsed-msec sg)]
+                  (is (false? (tc.email/success? sg resp)))
+                  (is (<= min-msec msec (dec max-msec))))
+                (finally
+                  (component/stop sg))))))
+
         (testing "nothing is retried when max-retry is 0, not even by the HTTP client"
           (let [sg (new-started 0)]
             (try

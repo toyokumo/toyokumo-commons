@@ -17,6 +17,8 @@
   - A request on a stopped component returns an exception.
   - A response whose status is 400 or above has an extra key `:type`, which
     clj-http adds.
+  - A response with a malformed JSON body is returned with the body as a string.
+    `nil` was returned instead of the response before.
 
 ### Removed
 - `toyokumo.commons.email.send-grid/new-send-grid`: `:io-thread-count` is

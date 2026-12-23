@@ -255,9 +255,11 @@
                                                       :max-connections 2}))]
           (try
             (let [chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
-                              (range 20))]
+                              (range 20))
+                  ;; The requests used to hang on Java 21, so do not wait for them forever.
+                  deadline (a/timeout 10000)]
               (doseq [c chans]
-                (is (= 202 (:status (a/<!! c))))))
+                (is (= 202 (:status (first (a/alts!! [c deadline])))))))
             (is (= 20 (count @remote-ports)))
             (is (<= (count (set @remote-ports)) 2))
             (finally

@@ -12,6 +12,8 @@
   (:import
    (clojure.lang
     ExceptionInfo)
+   (com.fasterxml.jackson.core
+    JsonProcessingException)
    (java.util.concurrent
     TimeUnit)
    (org.apache.http.impl.conn
@@ -37,10 +39,17 @@
       (* (- reset unix-timestamp) 1000))))
 
 (defn- format-response
+  "Decode a JSON body. A body which can not be decoded is left as a string, because SendGrid
+  has already processed the request: an exception would make it look like a failed request,
+  and the same email would be sent again."
   [response]
   (if (and (map? response)
            (= (get-in response [:headers "Content-Type"]) "application/json"))
-    (update response :body #(when (seq %) (tc.json/json-decode json-mapper %)))
+    (try
+      (update response :body #(when (seq %) (tc.json/json-decode json-mapper %)))
+      (catch JsonProcessingException e
+        (log/warn e "SendGrid returned a malformed JSON body")
+        response))
     response))
 
 (def ^:private retryable-status?

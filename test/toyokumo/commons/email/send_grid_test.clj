@@ -353,6 +353,28 @@
             (finally
               (component/stop sg))))))))
 
+(deftest malformed-json-test
+  (testing "a response with a malformed JSON body is returned as it is and is not retried"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-retry 2
+                                                      :retry-wait 10}))]
+          (try
+            (doseq [[status success?] [[202 true] [400 false]]]
+              (reset! stub-requests [])
+              (reset! stub-responses [{:status status
+                                       :headers {"Content-Type" "application/json"}
+                                       :body "{\"errors\":"}])
+              (let [resp (tc.email/email sg {:body {:subject "test"}})]
+                (is (= status (:status resp)))
+                (is (= "{\"errors\":" (:body resp)))
+                (is (= success? (tc.email/success? sg resp))))
+              (is (= 1 (count @stub-requests))))
+            (finally
+              (component/stop sg))))))))
+
 (deftest retry-test
   (with-stub-server
     (fn [url _]

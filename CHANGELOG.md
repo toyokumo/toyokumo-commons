@@ -17,6 +17,8 @@
   - A request on a stopped component returns an exception.
   - A response whose status is 400 or above has an extra key `:type`, which
     clj-http adds.
+  - A response with a malformed JSON body is returned with the body as a string.
+    `nil` was returned instead of the response before.
 - **Possibly breaking**: `toyokumo.commons.email.send-grid`: `:max-retry` also
   applies to a response with the status 500, 502, 503 or 504. Only a request
   which failed without a response, such as a timeout, was retried before. The

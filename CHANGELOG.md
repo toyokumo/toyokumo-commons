@@ -17,6 +17,14 @@
   - A request on a stopped component returns an exception.
   - A response whose status is 400 or above has an extra key `:type`, which
     clj-http adds.
+- **Possibly breaking**: `toyokumo.commons.email.send-grid`: `:max-retry` also
+  applies to a response with the status 500, 502, 503 or 504. Only a request
+  which failed without a response, such as a timeout, was retried before. The
+  last response is returned when the retries are used up. The default of
+  `:max-retry` is 0, so nothing changes unless you set it.
+  - The same email may be delivered twice, as with the retry of a timeout.
+    SendGrid does not document whether it may have accepted the email of a
+    request which it answered with these statuses.
 
 ### Removed
 - `toyokumo.commons.email.send-grid/new-send-grid`: `:io-thread-count` is

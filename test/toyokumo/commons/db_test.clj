@@ -174,7 +174,7 @@
                                  where uid in (?, ?)"
                                   uid2 (UUID/randomUUID)])))))))
 
-(deftest default-work-tests
+(deftest custom-label-fn-test
   ;; Change label-fn !
   (alter-var-root #'toyokumo.commons.db/*label-fn*
                   (fn [_] csk/->snake_case))

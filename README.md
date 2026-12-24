@@ -64,6 +64,23 @@ superlifter, Firebase Admin SDK) may change more than the others.
 
 See [cljdoc](https://cljdoc.org/d/toyokumo/toyokumo-commons/CURRENT) for the API.
 
+### Retries of `email.send-grid`
+
+A request which fails without a response, such as a timeout, or with the
+status 429, 500, 502, 503 or 504 is retried up to `:max-retry` times (default
+3). It waits for `:retry-wait` before each retry, or after 429 until the time
+SendGrid gives in `X-RateLimit-Reset`.
+
+- When the retries are used up, the last response or exception is returned.
+  Check it with `toyokumo.commons.email/success?`, and send the email again
+  later if it must be delivered.
+- `email` blocks until then: up to about 3 minutes with the default options
+  when every request times out. Use `email-async`, or lower `:max-retry` or
+  `:socket-timeout`, where that is too long.
+- Set `:rate-limit` (emails per second, no limit by default) when you send many
+  emails at once, so that you do not reach the limit of SendGrid. It applies to
+  one component, so divide the limit by the number of your processes.
+
 ## Development
 
 ```sh

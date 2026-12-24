@@ -54,9 +54,10 @@
     response))
 
 (def ^:private retryable-status?
-  "Server errors which may be temporary. The official C# library of SendGrid retries the same ones.
+  "429 (the rate limit of SendGrid) and server errors which may be temporary.
+  The official C# library of SendGrid retries the same server errors.
   https://github.com/sendgrid/sendgrid-csharp/blob/main/USE_CASES.md#transient-faults"
-  #{500 502 503 504})
+  #{429 500 502 503 504})
 
 (defn- request*
   "Call request until it succeeds or max-retry is used up.
@@ -86,20 +87,14 @@
                     ;; clj-http throws when the status is 400 or above. ex-data is the response.
                     (catch ExceptionInfo e
                       (let [{:as resp :keys [:status]} (ex-data e)]
-                        (cond
-                          ;; Always wait before the retry, otherwise requests are sent
-                          ;; without a break while SendGrid keeps returning 429.
-                          ;; https://sendgrid.com/docs/API_Reference/Web_API_v3/How_To_Use_The_Web_API_v3/rate_limits.html
-                          (= status 429)
-                          (do (Thread/sleep (long (or (calc-sleep-msec resp) retry-wait)))
-                              ::too-many-requests)
-
-                          (and (retryable-status? status)
-                               (pos? remaining))
-                          (do (Thread/sleep (long retry-wait))
+                        (if (and (retryable-status? status)
+                                 (pos? remaining))
+                          ;; 429 tells when the rate limit is reset.
+                          ;; https://www.twilio.com/docs/sendgrid/api-reference/how-to-use-the-sendgrid-v3-api/rate-limits
+                          (do (Thread/sleep (long (or (when (= status 429)
+                                                        (calc-sleep-msec resp))
+                                                      retry-wait)))
                               ::retry)
-
-                          :else
                           (format-response resp))))
                     ;; unexpected error
                     (catch Exception e
@@ -107,10 +102,8 @@
                         (do (Thread/sleep (long retry-wait))
                             ::retry)
                         e)))]
-       (case result
-         ;; It is retried without consuming max-retry.
-         ::too-many-requests (recur remaining)
-         ::retry (recur (dec remaining))
+       (if (= result ::retry)
+         (recur (dec remaining))
          result)))))
 
 (defn- no-retry
@@ -253,15 +246,20 @@
                         See https://sendgrid.api-docs.io/v3.0/mail-send/v3-mail-send
                         optional, default nil
   max-retry          -  the number of retries that run when a request fails without a response,
-                        such as a timeout, or with the status 500, 502, 503 or 504
+                        such as a timeout, or with the status 429, 500, 502, 503 or 504
                         When they are used up, the last exception or response is returned.
+                        The synchronous functions block until then. With the default options
+                        that is up to about 3 minutes when every request times out.
+                        Set 0 to turn off the retries.
                         The same email may be delivered twice: SendGrid does not document
                         whether it may have accepted the email of a failed request, and
                         offers no way to mark a request as a retry.
                         An outage can last much longer than the retries, so send the email
                         again later by yourself if it must be delivered.
-                        optional, default 0
+                        optional, default 3
   retry-wait         -  milliseconds between retry
+                        After 429, it waits until the time of the X-RateLimit-Reset header
+                        instead when the response has one in the future.
                         optional, default 1000
   rate-limit         -  send limit per second
                         optional, default nil
@@ -296,7 +294,7 @@
            :socket-timeout]}]
   (map->SendGrid {:api-token api-token
                   :default-email-body default-email-body
-                  :max-retry (or max-retry 0)
+                  :max-retry (or max-retry 3)
                   :retry-wait (or retry-wait 1000)
                   :rate-limit rate-limit
                   :api-base-url (or api-base-url "https://api.sendgrid.com")

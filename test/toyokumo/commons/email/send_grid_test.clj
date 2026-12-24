@@ -81,7 +81,7 @@
 (deftest new-send-grid-test
   (is (= (sut/map->SendGrid (merge pool-defaults
                                    {:api-token "SG.test"
-                                    :max-retry 0
+                                    :max-retry 3
                                     :retry-wait 1000
                                     :api-base-url "https://api.sendgrid.com"}))
          (sut/new-send-grid {:api-token "SG.test"})))
@@ -97,8 +97,9 @@
                              :max-retry 5
                              :retry-wait 2000
                              :rate-limit 300})))
+  (is (= 0 (:max-retry (sut/new-send-grid {:api-token "SG.test" :max-retry 0}))))
   (is (= (sut/map->SendGrid {:api-token "SG.test"
-                             :max-retry 0
+                             :max-retry 3
                              :retry-wait 1000
                              :api-base-url "https://api.sendgrid.com"
                              :max-connections 10
@@ -178,8 +179,7 @@
             (reset! stub-responses [{:status 429} {:status 429}])
             (let [[resp msec] (email-with-elapsed-msec sg)]
               (is (= 202 (:status resp)))
-              (is (= 3 (count @stub-requests))
-                  "429 is retried even though max-retry is 0")
+              (is (= 3 (count @stub-requests)))
               (is (<= 600 msec)
                   "waited for retry-wait before each retry"))
             (finally
@@ -215,6 +215,25 @@
               (is (= 2 (count @stub-requests)))
               (is (<= 1500 msec 10000)
                   "waited until the reset, not for retry-wait"))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "429 is returned without waiting for X-RateLimit-Reset when max-retry is used up"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-retry 1
+                                                      :retry-wait 10}))
+              reset (+ 60 (quot (System/currentTimeMillis) 1000))]
+          (try
+            (reset! stub-responses [{:status 429}
+                                    {:status 429 :headers {"X-RateLimit-Reset" (str reset)}}])
+            (let [[resp msec] (email-with-elapsed-msec sg)]
+              (is (= 429 (:status resp)))
+              (is (false? (tc.email/success? sg resp)))
+              (is (= 2 (count @stub-requests)))
+              (is (< msec 10000)))
             (finally
               (component/stop sg))))))))
 
@@ -305,6 +324,7 @@
       (fn [url _]
         (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
                                                       :api-base-url url
+                                                      :max-retry 0
                                                       :socket-timeout 200}))]
           (try
             (reset! stub-delay-msec 2000)
@@ -397,10 +417,10 @@
               (finally
                 (component/stop sg)))))
 
-        (testing "a server error is retried up to max-retry"
+        (testing "429 and a server error are retried up to max-retry"
           (let [sg (new-started 2)]
             (try
-              (doseq [status [500 502 503 504]
+              (doseq [status [429 500 502 503 504]
                       :let [response {:status status
                                       :headers {"Content-Type" "application/json"}
                                       :body "{\"errors\":[{\"message\":\"test\"}]}"}]]
@@ -419,18 +439,18 @@
               (finally
                 (component/stop sg)))))
 
-        (testing "max-retry is shared by server errors and failures without a response, but not by 429"
+        (testing "max-retry is shared by 429, server errors and failures without a response"
           (let [sg (new-started 2)]
             (try
               (reset! stub-requests [])
-              (reset! stub-responses [{:status 503} {:status 429} {:status :drop} {:status 503}])
-              (is (= 503 (:status (tc.email/email sg {:body {:subject "test"}}))))
-              (is (= 4 (count @stub-requests)))
+              (reset! stub-responses [{:status :drop} {:status 503} {:status 429}])
+              (is (= 429 (:status (tc.email/email sg {:body {:subject "test"}}))))
+              (is (= 3 (count @stub-requests)))
               (finally
                 (component/stop sg)))))
 
         (testing "it waits for retry-wait only before a retry, not after the last failure"
-          (doseq [response [{:status :drop} {:status 503}]
+          (doseq [response [{:status :drop} {:status 503} {:status 429}]
                   [max-retry min-msec max-msec] [[0 0 1000] [1 1000 2000]]]
             (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
                                                           :api-base-url url
@@ -454,10 +474,11 @@
                 (reset! stub-responses [{:status :drop}])
                 (is (instance? java.io.IOException (request)))
                 (is (= 1 (count @stub-requests)))
-                (reset! stub-requests [])
-                (reset! stub-responses [{:status 503}])
-                (is (= 503 (:status (request))))
-                (is (= 1 (count @stub-requests))))
+                (doseq [status [429 503]]
+                  (reset! stub-requests [])
+                  (reset! stub-responses [{:status status}])
+                  (is (= status (:status (request))))
+                  (is (= 1 (count @stub-requests)))))
               (finally
                 (component/stop sg)))))))))
 

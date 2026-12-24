@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+- **Possibly breaking**: `toyokumo.commons.email.send-grid`: a response with
+  the status 429 is retried up to `:max-retry` times, as the other failures
+  are. It was retried forever before, whatever `:max-retry` was, so callers
+  were blocked and emails piled up in memory while SendGrid kept returning
+  429. The 429 response is now returned when the retries are used up. If you
+  set `:max-retry` to 0, 429 is not retried any more.
+- **Possibly breaking**: `toyokumo.commons.email.send-grid/new-send-grid`: the
+  default of `:max-retry` is 3 instead of 0. Set `:max-retry` to 0 to turn off
+  the retries.
+  - A temporary failure, such as a timeout or the status 503, no longer loses
+    the email by default.
+  - A synchronous call may block longer: up to about 3 minutes instead of
+    40 seconds with the default options when every request times out.
+  - The same email may be delivered twice if SendGrid accepted it but the
+    response did not arrive, such as on a timeout.
+
 ## 0.5.317
 
 ### Changed

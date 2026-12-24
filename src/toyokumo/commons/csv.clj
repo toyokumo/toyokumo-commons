@@ -5,10 +5,13 @@
   (:import
    (java.io
     Reader)
+   (java.util
+    Arrays)
    (org.apache.commons.csv
     CSVFormat
     CSVParser
-    CSVPrinter)))
+    CSVPrinter
+    CSVRecord)))
 
 (def ^:private format-schema
   (s/enum :default
@@ -64,9 +67,19 @@
       (read-all parser))"
   class)
 
+(def ^:private object-array-class
+  (class (object-array 0)))
+
+(defn- record->vec
+  "vec uses a short array as it is, without copying it. A String[] must not get into
+  a vector, because assoc of another type could throw an ArrayStoreException later."
+  [^CSVRecord record]
+  (let [values (.values record)]
+    (vec (Arrays/copyOf values (alength values) ^Class object-array-class))))
+
 (defmethod read-all CSVParser [parser]
-  (->> (.getRecords parser)
-       (mapv vec)))
+  ;; Convert the records one by one, so that they are not all in memory at once
+  (mapv record->vec parser))
 
 (defmethod read-all Reader [reader]
   (with-open [parser (csv-parser reader)]

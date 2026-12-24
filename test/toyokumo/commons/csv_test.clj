@@ -7,7 +7,8 @@
    [toyokumo.commons.io :as tc.io])
   (:import
    (java.io
-    File)))
+    File
+    StringReader)))
 
 (def test-contents
   [["1" "2" "3" "4" "5"]
@@ -32,6 +33,25 @@
            (with-open [parser (-> (io/resource "test/sjis.csv")
                                   (tc.io/excluding-bom-reader :encoding "sjis")
                                   (csv-parser {:format :rfc4180}))]
+             (read-all parser))))))
+
+(deftest read-all-rows-test
+  (testing "A row is an ordinary vector, whatever the number of columns is"
+    (doseq [n [1 31 32 33 100]]
+      (let [row (mapv str (range n))
+            [res :as all] (read-all (StringReader. (str (str/join "," row) "\n")))]
+        (is (= [row] all))
+        (is (vector? res))
+        (is (= (assoc (conj row "x") 0 0)
+               (assoc (conj res "x") 0 0))))))
+  (testing "Rows may have different numbers of columns"
+    (is (= [["a" "b" "c"] ["d"] ["" ""]]
+           (read-all (StringReader. "a,b,c\nd\n,\n")))))
+  (testing "There are no rows"
+    (is (= [] (read-all (StringReader. "")))))
+  (testing "A null string is read as nil"
+    (is (= [["a" nil]]
+           (with-open [parser (csv-parser (StringReader. "a\t\\N\n") {:format :mysql})]
              (read-all parser))))))
 
 (deftest write-all-test

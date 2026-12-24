@@ -38,6 +38,8 @@
   not affected.
 - `toyokumo.commons.db`: `fetch`, `fetch-one`, `execute` and `execute-one` do not
   copy every row any more, so fetching many rows is faster.
+- `toyokumo.commons.csv`: `read-all` needs less memory, because it does not hold
+  all records of the parser at once any more. It is also faster.
 
 ### Fixed
 - `toyokumo.commons.email.send-grid`: `component/stop` closed the connections

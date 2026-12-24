@@ -1,4 +1,7 @@
 {:skip-comments true
- :linters {:deprecated-var {:exclude {toyokumo.commons.db/*format-table* {:namespaces [toyokumo.commons.db]}
+ :lint-as {toyokumo.commons.db/with-transaction next.jdbc/with-transaction
+           toyokumo.commons.db/with-db-transaction next.jdbc/with-transaction}
+ :linters {:refer-all {:exclude #{clojure.test}}
+           :deprecated-var {:exclude {toyokumo.commons.db/*format-table* {:namespaces [toyokumo.commons.db]}
                                       toyokumo.commons.db/*format-column* {:namespaces [toyokumo.commons.db]}
                                       toyokumo.commons.db/copy-in {:namespaces [toyokumo.commons.db-test]}}}}}

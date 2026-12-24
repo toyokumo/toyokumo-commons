@@ -18,7 +18,7 @@ docker-ps:
 lint:
 	cljstyle check
 	clj-kondo --lint "$$(clojure -Spath -M:dev:optional)" --dependencies --copy-configs --skip-lint
-	clj-kondo --parallel --lint src/ --config '{:output {:pattern "::{{level}} file={{filename}},line={{row}},col={{col}}::{{message}}"}}'
+	clj-kondo --parallel --lint src/ test/ --config '{:output {:pattern "::{{level}} file={{filename}},line={{row}},col={{col}}::{{message}}"}}'
 
 .PHONY: test
 test:

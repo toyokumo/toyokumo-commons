@@ -1,6 +1,6 @@
 (ns toyokumo.commons.util-test
   (:require
-   [clojure.test :refer :all]
+   [clojure.test :refer [are deftest]]
    [toyokumo.commons.util :refer [remove-trailing-slash]]))
 
 (deftest remove-trailing-slash-test

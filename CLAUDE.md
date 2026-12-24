@@ -11,7 +11,7 @@ A Clojure utility library shared across Toyokumo products, published to Clojars 
 ```sh
 make docker-up   # start PostgreSQL + Valkey (required for db/redis/valkey tests)
 make test        # run all tests (clojure -M:dev:optional:test, kaocha)
-make lint        # cljstyle check + clj-kondo (src/ only)
+make lint        # cljstyle check + clj-kondo (src/ and test/)
 make install     # install to local maven repo
 make outdated    # antq dependency upgrade check
 ```

@@ -1,11 +1,8 @@
 (ns toyokumo.commons.core-test
   (:require
-   [clojure.test :refer :all]
+   [clojure.test :refer [are deftest is use-fixtures]]
    [helper :as h]
-   [toyokumo.commons.core :refer [coll->map qualified-name]])
-  (:import
-   (clojure.lang
-    ExceptionInfo)))
+   [toyokumo.commons.core :refer [coll->map qualified-name]]))
 
 (use-fixtures :once h/enable-validation-fixture)
 

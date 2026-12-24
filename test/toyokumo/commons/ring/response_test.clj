@@ -1,8 +1,8 @@
 (ns toyokumo.commons.ring.response-test
   (:require
    [clojure.test :refer :all]
-   [toyokumo.commons.ring.response :refer :all]
-   [toyokumo.commons.url :as tc.url]))
+   [toyokumo.commons.ring.response :refer [attachment content-disposition csv flash flash-error-message
+                                           flash-success-message html json ok session]]))
 
 (deftest html-test
   (is (= {:body "test"

@@ -3,7 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [toyokumo.commons.csv :refer :all]
+   [toyokumo.commons.csv :refer [csv-parser csv-printer read-all write-all]]
    [toyokumo.commons.io :as tc.io])
   (:import
    (java.io

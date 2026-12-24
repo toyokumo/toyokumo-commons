@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+- `toyokumo.commons.email.send-grid/new-send-grid`: `:stop-timeout`, the
+  milliseconds for which `component/stop` waits for the requests.
+
+### Changed
+- **Possibly breaking**: `toyokumo.commons.email.send-grid`: `component/stop`
+  waits for up to 10 seconds by default. It was `:connection-timeout` +
+  `:socket-timeout` (40 seconds by default) before, which is longer than many
+  platforms wait before they kill the process.
+  - A request which needs longer fails, although SendGrid may have accepted
+    it. Set `:stop-timeout` to 40000 to wait as long as before.
+  - The limit no longer follows `:connection-timeout` and `:socket-timeout`.
+
+### Fixed
+- `toyokumo.commons.email.send-grid`: `component/stop` did not wait for the
+  emails which had just been sent, or which waited for a retry or
+  `:rate-limit`, so they failed. It now waits for them too, so it may take
+  longer than before, for up to `:stop-timeout`. Stop sending emails before
+  you call it: while new ones keep coming, it waits for the whole
+  `:stop-timeout`.
+
 ## 0.6.339
 
 ### Added

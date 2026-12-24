@@ -20,7 +20,8 @@
    :connection-ttl 300
    :idle-timeout 30
    :connection-timeout 10000
-   :socket-timeout 30000})
+   :socket-timeout 30000
+   :stop-timeout 10000})
 
 (def ^:private stub-delay-msec
   "How long the stub waits before it responds"
@@ -107,13 +108,16 @@
                              :connection-ttl 60
                              :idle-timeout 5
                              :connection-timeout 1000
-                             :socket-timeout 2000})
+                             :socket-timeout 2000
+                             :stop-timeout 3000})
          (sut/new-send-grid {:api-token "SG.test"
                              :max-connections 10
                              :connection-ttl 60
                              :idle-timeout 5
                              :connection-timeout 1000
-                             :socket-timeout 2000}))))
+                             :socket-timeout 2000
+                             :stop-timeout 3000})))
+  (is (= 0 (:stop-timeout (sut/new-send-grid {:api-token "SG.test" :stop-timeout 0})))))
 
 (deftest map->SendGrid-test
   (testing "start and stop test"
@@ -395,15 +399,76 @@
               (reset! stub-delay-msec 0)
               (component/stop sg)))))))
 
-  (testing "stop does not wait longer than connection-timeout and socket-timeout"
+  (testing "stop waits for an email which waits for a retry"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :retry-wait 500}))]
+          (try
+            (reset! stub-responses [{:status 503}])
+            (let [ch (tc.email/email-async sg {:body {:subject "test"}})]
+              (is (true? (wait-until #(and (= 1 (count @stub-requests))
+                                           (= 200 (.availablePermits ^Semaphore (:semaphore sg)))))))
+              (component/stop sg)
+              (is (= 2 (count @stub-requests)))
+              (is (= [202] (map :status (take-all [ch])))))
+            (finally
+              (component/stop sg)))))))
+
+  (testing "stop waits for the requests which have just been made"
+    (with-stub-server
+      (fn [url _]
+        (doseq [request [#(tc.email/email-async % {:body {:subject "test"}})
+                         tc.email/retrieve-all-bounces-async
+                         #(tc.email/delete-bounces-async % {:delete-all true})]]
+          (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                        :api-base-url url}))
+                ch (request sg)]
+            (component/stop sg)
+            (is (= [202] (map :status (take-all [ch])))))))))
+
+  (testing "stop waits for the emails which wait for rate-limit"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :rate-limit 4}))
+              chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
+                          (range 6))]
+          (component/stop sg)
+          (is (= (repeat 6 202) (map :status (take-all chans))))))))
+
+  (testing "stop does not wait longer than stop-timeout for a retry"
+    (with-stub-server
+      (fn [url _]
+        (doseq [[stop-timeout min-msec max-msec] [[0 0 400] [500 450 1500]]]
+          (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                        :api-base-url url
+                                                        :max-retry 1
+                                                        :retry-wait 2000
+                                                        :stop-timeout stop-timeout}))]
+            (reset! stub-requests [])
+            (reset! stub-responses [{:status 503}])
+            (let [ch (tc.email/email-async sg {:body {:subject "test"}})
+                  _ (is (true? (wait-until #(= 1 (count @stub-requests)))))
+                  start (System/nanoTime)
+                  _ (component/stop sg)
+                  msec (quot (- (System/nanoTime) start) 1000000)]
+              (is (<= min-msec msec max-msec))
+              (is (instance? Exception (first (take-all [ch])))
+                  "the email fails with an exception")
+              (is (= 1 (count @stub-requests)))))))))
+
+  (testing "stop does not wait longer than stop-timeout for running emails"
     (with-stub-server
       (fn [url _]
         (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
                                                       :api-base-url url
                                                       :max-connections 1
                                                       :max-retry 0
-                                                      :connection-timeout 100
-                                                      :socket-timeout 400}))]
+                                                      :socket-timeout 400
+                                                      :stop-timeout 500}))]
           (try
             ;; Every email fails after socket-timeout, so all of them take 4 seconds.
             (reset! stub-delay-msec 1000)
@@ -448,6 +513,23 @@
       (component/stop sg)
       (component/stop sg)
       (is (< (quot (- (System/nanoTime) start) 1000000) 1000)))))
+
+(deftest interrupted-caller-test
+  (testing "email-async sends the email even if the calling thread is interrupted"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url}))]
+          (try
+            (.interrupt (Thread/currentThread))
+            (let [ch (try
+                       (tc.email/email-async sg {:body {:subject "test"}})
+                       (finally
+                         ;; Clear it for the rest of the tests.
+                         (Thread/interrupted)))]
+              (is (= [202] (map :status (take-all [ch])))))
+            (finally
+              (component/stop sg))))))))
 
 (deftest error-response-test
   (testing "a client error is returned as a response and is not retried"

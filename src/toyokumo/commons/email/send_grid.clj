@@ -145,6 +145,26 @@
                            (long idle-timeout)
                            TimeUnit/SECONDS)))
 
+(defn- shutdown-conn-mgr
+  "Close the pool after the running requests finish. Requests which already wait for
+  a connection run first, because the semaphore is fair.
+  It waits for as long as one request may take, or until the thread is interrupted,
+  and then closes the pool anyway."
+  [{:keys [:conn-mgr :semaphore :max-connections :connection-timeout :socket-timeout]}]
+  (let [timeout (+ (or connection-timeout 0) (or socket-timeout 0))
+        ;; No request is running when every permit is here.
+        finished? (try
+                    (.tryAcquire ^Semaphore semaphore max-connections timeout TimeUnit/MILLISECONDS)
+                    (catch InterruptedException _
+                      (.interrupt (Thread/currentThread))
+                      false))]
+    (when-not finished?
+      (log/warn "Stop waiting for the running requests to SendGrid. They are aborted."))
+    (http.conn/shutdown-manager conn-mgr)
+    ;; A later request must fail with an exception instead of waiting for a permit forever.
+    (when finished?
+      (.release ^Semaphore semaphore max-connections))))
+
 (defn- email*
   "Send a email asynchronously"
   [{:as this
@@ -195,10 +215,10 @@
            ;; The pool and its semaphore are created only once to make start idempotent.
            ;; The others are cheap, so they always follow the current settings.
            :conn-mgr (or conn-mgr (make-conn-mgr this))
-           :semaphore (or semaphore (Semaphore. max-connections))))
+           :semaphore (or semaphore (Semaphore. max-connections true))))
   (stop [this]
     (when conn-mgr
-      (http.conn/shutdown-manager conn-mgr))
+      (shutdown-conn-mgr this))
     (assoc this
            :rate-limiter nil
            :send-url nil
@@ -233,7 +253,11 @@
   "Create a SendGrid instance
 
   A started instance keeps a connection pool which is shared by every request.
-  Call component/stop to close its connections.
+  Call component/stop to close its connections. It waits for the requests which are running
+  or wait for a connection, for up to connection-timeout + socket-timeout (40 seconds by
+  default), so call it on shutdown and give the process enough time before it is killed.
+  It does not wait for an email which waits for rate-limit or a retry. Such an email fails
+  with an exception, so stop sending emails before you call it.
 
   Every request runs with blocking I/O on clojure.core.async/io-thread, so the async
   functions return immediately. Java 21 or later is recommended: a request uses

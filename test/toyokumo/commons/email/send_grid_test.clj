@@ -12,7 +12,8 @@
    (java.net
     InetSocketAddress)
    (java.util.concurrent
-    Executors)))
+    Executors
+    Semaphore)))
 
 (def ^:private pool-defaults
   {:max-connections 200
@@ -350,6 +351,103 @@
               (is (instance? Exception resp))
               (is (false? (tc.email/success? sg resp)))))
           (is (= 1 (count @stub-requests))))))))
+
+(defn- wait-until
+  "Wait until pred returns true, for up to 5 seconds"
+  [pred]
+  (loop [n 500]
+    (cond
+      (pred) true
+      (zero? n) false
+      :else (do (Thread/sleep 10)
+                (recur (dec n))))))
+
+(defn- email-async-n
+  "Send n emails with one connection, and return their channels
+  when the first one is running and the others wait for the connection."
+  [sg n]
+  (let [chans (mapv (fn [_] (tc.email/email-async sg {:body {:subject "test"}}))
+                    (range n))]
+    (is (true? (wait-until #(and (= 1 (count @stub-requests))
+                                 (= (dec n) (.getQueueLength ^Semaphore (:semaphore sg)))))))
+    chans))
+
+(defn- take-all
+  [chans]
+  (let [deadline (a/timeout 10000)]
+    (mapv #(first (a/alts!! [% deadline])) chans)))
+
+(deftest stop-test
+  (testing "stop waits for the emails which are running or wait for a connection"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-connections 1
+                                                      :max-retry 0}))]
+          (try
+            (reset! stub-delay-msec 300)
+            (let [chans (email-async-n sg 3)]
+              (component/stop sg)
+              (is (= 3 (count @stub-requests)))
+              (is (= [202 202 202] (map :status (take-all chans)))))
+            (finally
+              (reset! stub-delay-msec 0)
+              (component/stop sg)))))))
+
+  (testing "stop does not wait longer than connection-timeout and socket-timeout"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-connections 1
+                                                      :max-retry 0
+                                                      :connection-timeout 100
+                                                      :socket-timeout 400}))]
+          (try
+            ;; Every email fails after socket-timeout, so all of them take 4 seconds.
+            (reset! stub-delay-msec 1000)
+            (let [chans (email-async-n sg 10)
+                  start (System/nanoTime)
+                  _ (component/stop sg)
+                  msec (quot (- (System/nanoTime) start) 1000000)]
+              (is (<= 450 msec 1500))
+              (is (every? #(instance? Exception %) (take-all chans))
+                  "the emails which are left fail with an exception"))
+            (finally
+              (reset! stub-delay-msec 0)
+              (component/stop sg)))))))
+
+  (testing "stop closes the pool without waiting when the thread is interrupted"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-connections 1
+                                                      :max-retry 0}))]
+          (try
+            (reset! stub-delay-msec 2000)
+            (let [chans (email-async-n sg 1)
+                  _ (.interrupt (Thread/currentThread))
+                  stopped (component/stop sg)
+                  ;; Read it before any assertion, because the test runner may clear it.
+                  ;; This also clears it for the rest of the tests.
+                  interrupted? (Thread/interrupted)]
+              (is (nil? (:conn-mgr stopped)))
+              (is (true? interrupted?)
+                  "the interrupt status is preserved")
+              (is (instance? Exception (first (take-all chans)))
+                  "the running email is aborted"))
+            (finally
+              (reset! stub-delay-msec 0)
+              (component/stop sg)))))))
+
+  (testing "stop does not wait when nothing is running"
+    (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"}))
+          start (System/nanoTime)]
+      (component/stop sg)
+      (component/stop sg)
+      (is (< (quot (- (System/nanoTime) start) 1000000) 1000)))))
 
 (deftest error-response-test
   (testing "a client error is returned as a response and is not retried"

@@ -19,6 +19,13 @@
   - The same email may be delivered twice if SendGrid accepted it but the
     response did not arrive, such as on a timeout.
 
+### Fixed
+- `toyokumo.commons.email.send-grid`: `component/stop` closed the connections
+  of running requests, so the emails sent during a shutdown failed, although
+  SendGrid may have accepted them. It now waits for the requests which are
+  running or wait for a connection, for up to `:connection-timeout` +
+  `:socket-timeout` (40 seconds by default).
+
 ## 0.5.317
 
 ### Changed

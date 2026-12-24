@@ -148,13 +148,18 @@
 (defn- shutdown-conn-mgr
   "Close the pool after the running requests finish. Requests which already wait for
   a connection run first, because the semaphore is fair.
-  It waits for as long as one request may take, and then closes the pool anyway."
+  It waits for as long as one request may take, or until the thread is interrupted,
+  and then closes the pool anyway."
   [{:keys [:conn-mgr :semaphore :max-connections :connection-timeout :socket-timeout]}]
   (let [timeout (+ (or connection-timeout 0) (or socket-timeout 0))
         ;; No request is running when every permit is here.
-        finished? (.tryAcquire ^Semaphore semaphore max-connections timeout TimeUnit/MILLISECONDS)]
+        finished? (try
+                    (.tryAcquire ^Semaphore semaphore max-connections timeout TimeUnit/MILLISECONDS)
+                    (catch InterruptedException _
+                      (.interrupt (Thread/currentThread))
+                      false))]
     (when-not finished?
-      (log/warnf "Requests to SendGrid did not finish in %d msec. They are aborted." timeout))
+      (log/warn "Stop waiting for the running requests to SendGrid. They are aborted."))
     (http.conn/shutdown-manager conn-mgr)
     ;; A later request must fail with an exception instead of waiting for a permit forever.
     (when finished?

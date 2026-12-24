@@ -418,6 +418,30 @@
               (reset! stub-delay-msec 0)
               (component/stop sg)))))))
 
+  (testing "stop closes the pool without waiting when the thread is interrupted"
+    (with-stub-server
+      (fn [url _]
+        (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"
+                                                      :api-base-url url
+                                                      :max-connections 1
+                                                      :max-retry 0}))]
+          (try
+            (reset! stub-delay-msec 2000)
+            (let [chans (email-async-n sg 1)
+                  _ (.interrupt (Thread/currentThread))
+                  stopped (component/stop sg)
+                  ;; Read it before any assertion, because the test runner may clear it.
+                  ;; This also clears it for the rest of the tests.
+                  interrupted? (Thread/interrupted)]
+              (is (nil? (:conn-mgr stopped)))
+              (is (true? interrupted?)
+                  "the interrupt status is preserved")
+              (is (instance? Exception (first (take-all chans)))
+                  "the running email is aborted"))
+            (finally
+              (reset! stub-delay-msec 0)
+              (component/stop sg)))))))
+
   (testing "stop does not wait when nothing is running"
     (let [sg (component/start (sut/new-send-grid {:api-token "SG.test"}))
           start (System/nanoTime)]

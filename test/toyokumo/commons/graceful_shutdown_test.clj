@@ -18,7 +18,15 @@
                             (defn background [f]
                               (doto (Thread. ^Runnable f) (.setDaemon true) (.start)))
                             (defn wait-for-shutdown []
-                              (while (not (shutting-down?)) (Thread/sleep 5)))]
+                              (while (not (shutting-down?)) (Thread/sleep 5)))
+                            ;; Return after every body has started, so that SIGTERM never comes before
+                            (defn start-bodies [n timeout-ms f]
+                              (let [started (java.util.concurrent.CountDownLatch. n)]
+                                (dotimes [i n]
+                                  (background #(with-graceful-shutdown timeout-ms
+                                                 (.countDown started)
+                                                 (f i))))
+                                (.await started)))]
                           forms
                           '[(say "ready")
                             (Thread/sleep 60000)])
@@ -29,21 +37,36 @@
                       "-cp" (System/getProperty "java.class.path")
                       "clojure.main" "-e" code])
                     (.redirectErrorStream true)
-                    (.start))]
+                    (.start))
+        ;; Process/destroy and destroyForcibly would also close the output
+        handle (.toHandle process)
+        ready? (promise)
+        ;; Read in another thread, because the output does not end while the JVM hangs
+        output (future
+                 (with-open [reader (io/reader (.getInputStream process))]
+                   (let [lines (reduce (fn [lines line]
+                                         (when (= "ready" line)
+                                           (deliver ready? true))
+                                         (conj lines line))
+                                       #{}
+                                       (line-seq reader))]
+                     (deliver ready? false)
+                     lines)))]
     (try
-      (with-open [reader (io/reader (.getInputStream process))]
-        (let [[before _] (split-with #(not= "ready" %) (line-seq reader))
-              before (doall before)
-              started-at (System/nanoTime)
-              ;; Process/destroy would also close the output
-              _ (.destroy (.toHandle process))
-              after (doall (line-seq reader))
-              exited? (.waitFor process 30 TimeUnit/SECONDS)]
-          {:exit (when exited? (.exitValue process))
-           :msec (quot (- (System/nanoTime) started-at) 1000000)
-           :output (set (concat before after))}))
+      (when-not (deref ready? 60000 false)
+        (.destroyForcibly handle)
+        (throw (ex-info "The JVM did not get ready" {:output @output})))
+      (let [started-at (System/nanoTime)
+            _ (.destroy handle)
+            exited? (.waitFor process 30 TimeUnit/SECONDS)
+            msec (quot (- (System/nanoTime) started-at) 1000000)]
+        (when-not exited?
+          (.destroyForcibly handle))
+        {:exit (when exited? (.exitValue process))
+         :msec msec
+         :output @output})
       (finally
-        (.destroyForcibly process)))))
+        (.destroyForcibly handle)))))
 
 (deftest with-graceful-shutdown-test
   (testing "returns the value of the body"
@@ -70,38 +93,35 @@
 (deftest shutdown-test
   (let [complete (future
                    (run-and-terminate
-                    '(dotimes [i 100]
-                       (background #(with-graceful-shutdown 20000
-                                      (wait-for-shutdown)
-                                      (Thread/sleep (* 5 i))
-                                      (say (str "completed " i)))))))
+                    '(start-bodies 100 20000
+                                   (fn [i]
+                                     (wait-for-shutdown)
+                                     (Thread/sleep (* 5 i))
+                                     (say (str "completed " i))))))
         threads (future
                   (run-and-terminate
                    '(def thread-count
                       #(.getThreadCount (java.lang.management.ManagementFactory/getThreadMXBean)))
-                   '(def started (java.util.concurrent.CountDownLatch. 100))
-                   '(dotimes [_ 100]
-                      (background #(with-graceful-shutdown 20000
-                                     (.countDown started)
-                                     (wait-for-shutdown)
-                                     (Thread/sleep 1000))))
-                   '(.await started)
-                   '(background #(with-graceful-shutdown 20000
-                                   (let [before (thread-count)]
-                                     (wait-for-shutdown)
-                                     (Thread/sleep 300)
-                                     (say (if (< (- (thread-count) before) 20)
-                                            "few threads"
-                                            "many threads")))))
-                   '(Thread/sleep 100)))
+                   '(start-bodies 100 20000
+                                  (fn [_]
+                                    (wait-for-shutdown)
+                                    (Thread/sleep 1000)))
+                   '(def before (thread-count))
+                   '(start-bodies 1 20000
+                                  (fn [_]
+                                    (wait-for-shutdown)
+                                    (Thread/sleep 300)
+                                    (say (if (< (- (thread-count) before) 20)
+                                           "few threads"
+                                           "many threads"))))))
         late (future
                (run-and-terminate
-                '(background #(with-graceful-shutdown 20000
-                                (wait-for-shutdown)
-                                (with-graceful-shutdown 20000
-                                  (Thread/sleep 300)
-                                  (say "late completed"))))
-                '(Thread/sleep 100)))
+                '(start-bodies 1 20000
+                               (fn [_]
+                                 (wait-for-shutdown)
+                                 (with-graceful-shutdown 20000
+                                   (Thread/sleep 300)
+                                   (say "late completed"))))))
         first-use (future
                     (run-and-terminate
                      '(.addShutdownHook (Runtime/getRuntime)
@@ -110,14 +130,15 @@
                                                       (say (str "shutting-down? " (shutting-down?))))))))
         timeout (future
                   (run-and-terminate
-                   '(background #(with-graceful-shutdown 500
-                                   (Thread/sleep 60000)
-                                   (say "hung completed")))
-                   '(background #(with-graceful-shutdown 20000
-                                   (wait-for-shutdown)
-                                   (Thread/sleep 1500)
-                                   (say "slow completed")))
-                   '(Thread/sleep 100)))]
+                   '(start-bodies 1 500
+                                  (fn [_]
+                                    (Thread/sleep 60000)
+                                    (say "hung completed")))
+                   '(start-bodies 1 20000
+                                  (fn [_]
+                                    (wait-for-shutdown)
+                                    (Thread/sleep 1500)
+                                    (say "slow completed")))))]
     (testing "waits for all bodies in flight"
       (let [{:keys [exit output msec]} @complete]
         (is (= 143 exit))

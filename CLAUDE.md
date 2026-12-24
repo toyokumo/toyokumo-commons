@@ -49,4 +49,4 @@ Key patterns:
 
 ## Releasing
 
-Version is `0.4.{{git/commit-count}}` (build.edn, liquidz/build.edn tooling). Add user-facing changes under `## [Unreleased]` in CHANGELOG.md; the release workflow (GitHub Actions `workflow_dispatch`) stamps the version heading, tags, and publishes.
+Version is `0.6.{{git/commit-count}}` (build.edn, liquidz/build.edn tooling). Add user-facing changes under `## [Unreleased]` in CHANGELOG.md; the release workflow (GitHub Actions `workflow_dispatch`) stamps the version heading, tags, and publishes.

@@ -4,6 +4,7 @@
    [clojure.test :refer [deftest use-fixtures testing is]]
    [helper :as h]
    [next.jdbc :as jdbc]
+   [next.jdbc.result-set :as jdbc.rs]
    [toyokumo.commons.db :as db])
   (:import
    (java.sql
@@ -458,3 +459,41 @@
           (is (true? (.getAutoCommit con))
               "The connection is in auto-commit mode again"))
         (is (= 1 (cnt @h/hc)))))))
+
+(defrecord Row [a])
+
+(defn- as-records
+  "A :builder-fn which makes a Row of every row"
+  [rs opts]
+  (let [builder (jdbc.rs/as-unqualified-maps rs opts)]
+    (reify
+      jdbc.rs/RowBuilder
+      (->row [_] (jdbc.rs/->row builder))
+      (column-count [_] (jdbc.rs/column-count builder))
+      (with-column [_ row i] (jdbc.rs/with-column builder row i))
+      (with-column-value [_ row col v] (jdbc.rs/with-column-value builder row col v))
+      (row! [_ row] (map->Row (jdbc.rs/row! builder row)))
+      jdbc.rs/ResultSetBuilder
+      (->rs [_] (jdbc.rs/->rs builder))
+      (with-row [_ mrs row] (jdbc.rs/with-row builder mrs row))
+      (rs! [_ mrs] (jdbc.rs/rs! builder mrs)))))
+
+(deftest row-test
+  (let [sql ["select 1 as a"]
+        rows (fn [opts]
+               [(first (db/fetch @h/hc sql opts))
+                (db/fetch-one @h/hc sql opts)
+                (first (db/execute @h/hc sql opts))
+                (db/execute-one @h/hc sql opts)])]
+    (testing "a row does not have the metadata of next.jdbc, which holds the connection"
+      (is (some? (meta (jdbc/execute-one! @h/hc sql))))
+      (doseq [row (rows nil)]
+        (is (= {:a 1} row))
+        (is (nil? (meta row)))))
+
+    (testing "a row made by a custom :builder-fn is returned as it is"
+      (doseq [row (rows {:builder-fn as-records})]
+        (is (= (->Row 1) row))
+        (is (nil? (meta row))))
+      (is (= [[:a] [1]]
+             (db/fetch @h/hc sql {:builder-fn jdbc.rs/as-unqualified-arrays}))))))

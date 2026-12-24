@@ -24,6 +24,11 @@
   [rs opts]
   (jdbc.rs/as-unqualified-modified-maps rs (assoc opts :label-fn *label-fn*)))
 
+(defn- remove-metadata
+  "Remove the metadata which next.jdbc adds to a row, because it holds the connection."
+  [row]
+  (with-meta row nil))
+
 ;;; APIs
 
 (s/defn fetch
@@ -35,7 +40,7 @@
   ([ds sql opts]
    (let [sqlvec (*make-sqlvec* sql)]
      (->> (jdbc/execute! ds sqlvec (merge {:builder-fn rs-builder} opts))
-          (map #(into {} %))))))
+          (map remove-metadata)))))
 
 (s/defn fetch-one
   "execute select query and get a first row as a map
@@ -46,7 +51,7 @@
   ([ds sql opts]
    (let [sqlvec (*make-sqlvec* sql)]
      (some->> (jdbc/execute-one! ds sqlvec (merge {:builder-fn rs-builder} opts))
-              (into {})))))
+              remove-metadata))))
 
 (s/defn execute :- [{s/Keyword s/Any}]
   "execute insert, update or delete query and get all effected rows as a sequence of map
@@ -59,7 +64,7 @@
      (->> (jdbc/execute! ds sqlvec (merge {:builder-fn rs-builder}
                                           opts
                                           {:return-keys true}))
-          (map #(into {} %))))))
+          (map remove-metadata)))))
 
 (s/defn execute-one :- (s/maybe {s/Keyword s/Any})
   "execute insert, update or delete query and get a first row as a map
@@ -72,7 +77,7 @@
      (some->> (jdbc/execute-one! ds sqlvec (merge {:builder-fn rs-builder}
                                                   opts
                                                   {:return-keys true}))
-              (into {})))))
+              remove-metadata))))
 
 (s/defn execute-batch :- (s/maybe s/Int)
   "execute insert, update or delete query and get the effected number

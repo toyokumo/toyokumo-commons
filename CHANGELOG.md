@@ -36,6 +36,8 @@
   the converted keys are cached. The results are unchanged. The cache has a
   limit, so keys from outside can not fill the memory. A mapper of your own is
   not affected.
+- `toyokumo.commons.db`: `fetch`, `fetch-one`, `execute` and `execute-one` do not
+  copy every row any more, so fetching many rows is faster.
 
 ### Fixed
 - `toyokumo.commons.email.send-grid`: `component/stop` closed the connections
@@ -43,6 +45,9 @@
   SendGrid may have accepted them. It now waits for the requests which are
   running or wait for a connection, for up to `:connection-timeout` +
   `:socket-timeout` (40 seconds by default).
+- `toyokumo.commons.db`: `fetch`, `fetch-one`, `execute` and `execute-one`
+  return the rows made by a custom `:builder-fn` as they are. Records were
+  turned into maps before, and arrays threw an exception.
 
 ## 0.5.317
 

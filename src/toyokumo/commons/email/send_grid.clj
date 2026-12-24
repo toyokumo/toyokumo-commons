@@ -54,8 +54,9 @@
     response))
 
 (def ^:private retryable-status?
-  "429 (the rate limit of SendGrid) and server errors which may be temporary.
-  The official C# library of SendGrid retries the same server errors.
+  "Server errors which may be temporary, and 429 (the rate limit of SendGrid).
+  The server errors are the ones that the official C# library of SendGrid retries.
+  It does not retry 429, but we do, because SendGrid tells when the limit is reset.
   https://github.com/sendgrid/sendgrid-csharp/blob/main/USE_CASES.md#transient-faults"
   #{429 500 502 503 504})
 

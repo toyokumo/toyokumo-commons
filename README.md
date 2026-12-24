@@ -56,7 +56,7 @@ Functions:
 | `toyokumo.commons.ring.middleware.trailing-slash` | Removing the trailing slash of the request URI |
 | `toyokumo.commons.valkey.glide.ring.session` | Ring session store backed by Valkey |
 | `toyokumo.commons.csv`, `json`, `transit`, `url`, `io` | Encoding and decoding |
-| `toyokumo.commons.graceful-shutdown` | Waiting for a while on SIGTERM before the shutdown goes on |
+| `toyokumo.commons.graceful-shutdown` | Waiting for running work on SIGTERM before the JVM exits |
 | `toyokumo.commons.core`, `util` | Small helpers for Clojure and ClojureScript |
 
 Namespaces under `toyokumo.commons.experimental` (GraphQL with lacinia,

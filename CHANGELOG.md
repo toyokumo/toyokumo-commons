@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- `toyokumo.commons.graceful-shutdown/shutting-down?`, which returns true after
+  the shutdown of the JVM has started. Check it before starting the next piece
+  of work in a loop.
+
 ### Changed
 - **Possibly breaking**: `toyokumo.commons.email.send-grid`: a response with
   the status 429 is retried up to `:max-retry` times, as the other failures
@@ -18,6 +23,14 @@
     40 seconds with the default options when every request times out.
   - The same email may be delivered twice if SendGrid accepted it but the
     response did not arrive, such as on a timeout.
+- **Possibly breaking**: `toyokumo.commons.graceful-shutdown/with-graceful-shutdown`:
+  the body is also executed after the shutdown has started. It threw
+  `IllegalStateException` without executing the body before, so a request which
+  was still being processed could fail. If a loop relied on the exception to
+  stop, check `shutting-down?` instead.
+- `toyokumo.commons.graceful-shutdown/with-graceful-shutdown`: all bodies share
+  one shutdown hook. Before, a thread was started for every running body when
+  the JVM shut down.
 
 ### Fixed
 - `toyokumo.commons.email.send-grid`: `component/stop` closed the connections

@@ -31,6 +31,11 @@
 - `toyokumo.commons.graceful-shutdown/with-graceful-shutdown`: all bodies share
   one shutdown hook. Before, a thread was started for every running body when
   the JVM shut down.
+- `toyokumo.commons.json`: `json-encode` and `json-decode` with the default
+  `*mapper*` are about 10 times faster when the same keys appear again, because
+  the converted keys are cached. The results are unchanged. The cache has a
+  limit, so keys from outside can not fill the memory. A mapper of your own is
+  not affected.
 
 ### Fixed
 - `toyokumo.commons.email.send-grid`: `component/stop` closed the connections

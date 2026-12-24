@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.6.339
+
 ### Added
 - `toyokumo.commons.graceful-shutdown/shutting-down?`, which returns true after
   the shutdown of the JVM has started. Check it before starting the next piece

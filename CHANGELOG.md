@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.6.342
+
 ### Added
 - `toyokumo.commons.email.send-grid/new-send-grid`: `:stop-timeout`, the
   milliseconds for which `component/stop` waits for the requests.
